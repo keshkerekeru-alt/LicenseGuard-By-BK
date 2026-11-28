@@ -1,6 +1,8 @@
 import time
 import uuid
 
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
 from . import db
 from .config import settings
 from .crypto import (
@@ -10,11 +12,23 @@ from .crypto import (
 
 
 def _signer():
-    return load_signer(
+    signer = load_signer(
         settings.license_signing_private_key,
         settings.aws_kms_key_id,
         settings.aws_region,
     )
+    active_public_key = _verification_keys().get(settings.license_signing_kid)
+    if active_public_key is None:
+        raise RuntimeError("Active signing key ID is missing from LICENSE_VERIFY_KEYS_JSON")
+    signer_public_key = (
+        signer.public_key if hasattr(signer, "public_key") and not callable(signer.public_key)
+        else signer.public_key()
+    )
+    signer_bytes = signer_public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+    verifier_bytes = active_public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+    if signer_bytes != verifier_bytes:
+        raise RuntimeError("Active signing key does not match verification key for LICENSE_SIGNING_KID")
+    return signer
 
 
 def _verification_keys():
