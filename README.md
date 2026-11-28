@@ -45,6 +45,8 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `X-Admin-API-Key`)
 - `GET /v1/admin/audit-events` — read append-only audit events (requires `X-Admin-API-Key`; supports `limit` and `before_event_id` pagination)
 
+All `/v1/*` API paths are limited per source IP. Defaults are 60 requests per 60-second fixed window. A rejected request receives HTTP `429` and a `Retry-After` header. `/health` is excluded.
+
 Example issue request:
 
 ```json
@@ -66,7 +68,7 @@ The returned license token is a bearer credential. Do not expose it in logs or s
 
 ## Configuration
 
-See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. Also load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, apply rate limits, and use PostgreSQL with appropriate transaction isolation/locking for multi-instance deployment.
+See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. Also load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, and use PostgreSQL with appropriate transaction isolation/locking for multi-instance deployment. The built-in in-memory rate limiter is process-local and resets on restart; for multi-worker or multi-instance production deployments, enforce shared limits at a trusted reverse proxy or with Redis. The app deliberately ignores `X-Forwarded-For`; only trust client IP headers when a known proxy strips and rewrites them.
 
 ## Development
 
@@ -76,7 +78,7 @@ pytest
 
 ## Current scope / next milestones
 
-1. Add admin RBAC/MFA, audit log storage, and rate limiting.
+1. Add admin RBAC/MFA and move audit logs to separately controlled storage.
 2. Add bounded offline leases and client SDK examples.
 3. Add key rotation, PostgreSQL migrations, operational monitoring, and deployment hardening.
 4. Add packaging and layered tamper-resistance guidance.
