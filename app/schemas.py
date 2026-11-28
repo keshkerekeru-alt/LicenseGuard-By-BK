@@ -1,0 +1,29 @@
+from pydantic import BaseModel, Field, ConfigDict
+
+
+class IssueLicenseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject: str = Field(min_length=1, max_length=200)
+    product_id: str = Field(min_length=1, max_length=100)
+    features: list[str] = Field(default_factory=list, max_length=100)
+    max_devices: int = Field(default=1, ge=1, le=10_000)
+    expires_in_seconds: int = Field(default=2_592_000, ge=60)
+    license_id: str | None = Field(default=None, max_length=200)
+
+
+class IssueLicenseResponse(BaseModel):
+    token: str
+    token_id: str
+    expires_at: int
+
+
+class VerifyLicenseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=16_384)
+    product_id: str | None = None
+
+
+class VerifyLicenseResponse(BaseModel):
+    valid: bool
+    reason: str
+    claims: dict | None = None
