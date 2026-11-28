@@ -13,6 +13,10 @@ def test_deactivating_device_releases_seat_and_preserves_binding(tmp_path, monke
     )
     assert ok and reason == "deactivated"
     assert deactivated_id == first_id
+    audit = db.list_audit_events(limit=10)
+    event = next(e for e in audit if e["event_type"] == "device.deactivated")
+    assert event["license_id"] == "lic-seats"
+    assert event["installation_id"] == "installation-device-0001"
     assert db.get_activation_for_lease("lic-seats", "installation-device-0001") is None
 
     ok, reason, second_id = db.activate_device("lic-seats", "installation-device-0002", 400)
