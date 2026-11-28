@@ -63,3 +63,17 @@ def verify_token(token: str, public_key: Ed25519PublicKey) -> dict:
         raise
     except Exception as exc:
         raise LicenseTokenError("Malformed token or invalid signature") from exc
+
+
+
+def verify_installation_proof(public_key_b64: str, signature_b64: str, message: str) -> bool:
+    """Verify an Ed25519 proof from the installation key; inputs use base64url."""
+    try:
+        public_bytes = _b64d(public_key_b64)
+        signature = _b64d(signature_b64)
+        if len(public_bytes) != 32 or len(signature) != 64:
+            return False
+        Ed25519PublicKey.from_public_bytes(public_bytes).verify(signature, message.encode("utf-8"))
+        return True
+    except Exception:
+        return False
