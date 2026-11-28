@@ -3,7 +3,7 @@ from app import db
 
 def test_deactivating_device_releases_seat_and_preserves_binding(tmp_path, monkeypatch):
     monkeypatch.setattr(db.settings, "database_path", str(tmp_path / "device-management.sqlite3"))
-    db.store_license("lic-seats", "product-x", "customer-x", 100, 10_000, 1)
+    db.store_license("lic-seats", "product-x", "customer-x", 100, 4_000_000_000, 1)
 
     ok, reason, first_id = db.activate_device("lic-seats", "installation-device-0001", 200)
     assert ok and reason == "activated"
@@ -50,7 +50,7 @@ def test_deactivating_device_releases_seat_and_preserves_binding(tmp_path, monke
 
 def test_deactivation_is_idempotent_and_unknown_device_is_not_found(tmp_path, monkeypatch):
     monkeypatch.setattr(db.settings, "database_path", str(tmp_path / "device-idempotency.sqlite3"))
-    db.store_license("lic-idempotent", "product-x", "customer-x", 100, 10_000, 1)
+    db.store_license("lic-idempotent", "product-x", "customer-x", 100, 4_000_000_000, 1)
     assert db.deactivate_device("lic-idempotent", "missing-installation-0001", 200) == (
         False, "device_not_found", None
     )
@@ -64,7 +64,7 @@ def test_deactivation_is_idempotent_and_unknown_device_is_not_found(tmp_path, mo
 
 def test_license_suspension_is_atomic_and_blocks_activation_and_offline_leases(tmp_path, monkeypatch):
     monkeypatch.setattr(db.settings, "database_path", str(tmp_path / "license-lifecycle.sqlite3"))
-    db.store_license("lic-lifecycle", "product-x", "customer-x", 100, 10_000, 2)
+    db.store_license("lic-lifecycle", "product-x", "customer-x", 100, 4_000_000_000, 2)
     ok, reason, _ = db.activate_device("lic-lifecycle", "installation-lifecycle-0001", 200)
     assert ok and reason == "activated"
 
@@ -104,9 +104,9 @@ def test_license_suspension_is_atomic_and_blocks_activation_and_offline_leases(t
 
 def test_license_lifecycle_rejects_invalid_transitions_and_lists_with_cursor(tmp_path, monkeypatch):
     monkeypatch.setattr(db.settings, "database_path", str(tmp_path / "license-list.sqlite3"))
-    db.store_license("lic-list-a", "product-a", "customer-a", 100, 10_000, 1)
-    db.store_license("lic-list-b", "product-b", "customer-b", 200, 10_000, 2)
-    db.store_license("lic-list-c", "product-c", "customer-c", 300, 10_000, 3)
+    db.store_license("lic-list-a", "product-a", "customer-a", 100, 4_000_000_000, 1)
+    db.store_license("lic-list-b", "product-b", "customer-b", 200, 4_000_000_000, 2)
+    db.store_license("lic-list-c", "product-c", "customer-c", 300, 4_000_000_000, 3)
 
     assert db.set_license_suspension("missing-license", True, 400, "admin") == (
         False, "license_not_found"
