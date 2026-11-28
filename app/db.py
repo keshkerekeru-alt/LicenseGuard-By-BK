@@ -534,3 +534,9 @@ def get_activation_for_lease(license_id: str, installation_id: str):
             (license_id, installation_id),
         ).fetchone()
         return dict(row) if row else None
+
+
+def check_database_connection() -> None:
+    """Open a fresh connection and execute a minimal readiness query."""
+    with _connection() as connection:
+        connection.execute("SELECT 1").fetchone()
