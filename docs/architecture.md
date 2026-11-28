@@ -1,4 +1,4 @@
-# LicenseGuard AI — Architecture (v0.1)
+# LicenseGuard AI — Architecture (v0.2)
 
 ```text
 Admin / Billing System
@@ -6,14 +6,19 @@ Admin / Billing System
         | HTTPS + Admin API key (starter only)
         v
 License Issuer API ----> Ed25519 private key (server secret / future KMS-HSM)
+        |                         |
+        |                         +--> SQLite license records
+        |                                  |
+        |                                  +--> activation seats / revocation state
+        v
+Signed compact token
         |
-        | signed compact token
         v
 Customer Application ----> Ed25519 public key embedded in client
         |
-        | local signature + claims verification
+        | online verification / activation request
         v
-Feature entitlement decision
+License API ----> signature + claims + DB status + seat-limit enforcement
 ```
 
 ## Trust boundaries
@@ -22,6 +27,7 @@ Feature entitlement decision
 - The customer application and its runtime are untrusted and may be inspected or modified.
 - A valid signature proves the token was signed by the issuer and was not modified; it does not prove that the client application itself is untampered.
 - High-value actions should be re-authorized by a backend service when online.
+- The current SQLite implementation is a single-node MVP. Multi-instance production deployments should use PostgreSQL and explicit transactional concurrency controls.
 
 ## Token profile
 
@@ -31,10 +37,17 @@ Claims: `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, `exp`, `product_id`, `features
 
 The payload is canonicalized JSON and signed using Ed25519. The token is not encrypted; do not put secrets or unnecessary personal data in claims.
 
+## Implemented components
+
+- License Issuer: Ed25519-signed license issuance; private key remains server-side.
+- Verification: validates signature, required claims, issuer/audience, expiry, product, and matching persisted license record.
+- Activation Manager: transactional SQLite seat allocation; repeat activation of the same installation is idempotent.
+- Revocation Manager: admin-protected revocation timestamp; online verification and activation reject revoked licenses.
+
 ## Planned components
 
-- Activation Manager: transactional seat allocation and installation public-key binding.
-- Revocation Manager: server-side denylist and bounded offline lease.
+- Bind activations to installation-generated public keys and add authenticated deactivation.
 - Audit Manager: append-only security events with secret redaction.
 - Admin Security: RBAC, MFA, rate limits, and key lifecycle.
-- Client SDKs: public-key verification for supported languages.
+- Bounded offline leases and client SDKs.
+- PostgreSQL migrations and multi-instance deployment hardening.
