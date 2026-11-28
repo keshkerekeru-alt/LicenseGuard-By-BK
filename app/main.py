@@ -1,3 +1,4 @@
+import base64
 import re
 import secrets
 import time
@@ -146,7 +147,9 @@ def validate_production_configuration() -> None:
         except Exception:
             problems.append("LICENSE_VERIFY_KEYS_JSON is invalid")
     if not settings.admin_api_keys_json.strip():
-        problems.append("ADMIN_API_KEYS_JSON with scoped keys and TOTP is required in production")
+        problems.append("ADMIN_API_KEYS_JSON with a bootstrap admin:manage key and TOTP is required in production")
+    if len(settings.admin_credential_encryption_key.strip()) < 40:
+        problems.append("ADMIN_CREDENTIAL_ENCRYPTION_KEY is required for database-managed administrator credentials")
     else:
         try:
             if not _configured_keys():
