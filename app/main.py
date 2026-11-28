@@ -32,6 +32,10 @@ from .metrics import MetricsMiddleware, metrics_authorized, registry
 
 app = FastAPI(title=settings.app_name, version="1.1.0", description="Ed25519-backed software license service")
 
+class KmsKeyStatusRequest(BaseModel):
+    status: str
+
+
 class AdminCredentialCreateRequest(BaseModel):
     key_id: str
     roles: list[str]
@@ -465,6 +469,81 @@ def deactivate_device(
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Device deactivation unavailable") from exc
 
+
+
+
+def _kms_manager():
+    from .kms import LicenseGuardKMS, KmsError
+    if not settings.licenseguard_kms_master_key.strip():
+        raise HTTPException(status_code=503, detail="self_hosted_kms_not_configured")
+    try:
+        return LicenseGuardKMS(settings.licenseguard_kms_master_key)
+    except KmsError as exc:
+        raise HTTPException(status_code=503, detail="kms_unavailable") from exc
+
+
+@app.get("/v1/admin/kms/keys")
+def list_kms_keys(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    return {"keys": _kms_manager().list_keys()}
+
+
+@app.post("/v1/admin/kms/signing-keys")
+def create_kms_signing_key(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    manager = _kms_manager()
+    key_id, public_key_pem = manager.create_signing_key()
+    db.record_audit_event(
+        "kms.signing_key.created", "success", int(time.time()),
+        details={"key_id": key_id, "admin_id": principal.key_id},
+    )
+    return {
+        "key_id": key_id,
+        "public_key_pem": public_key_pem,
+        "status": "active",
+        "next_step": "Add this public key to LICENSE_VERIFY_KEYS_JSON and set LICENSE_SIGNING_KMS_KEY_ID before activating it.",
+    }
+
+
+@app.post("/v1/admin/kms/encryption-keys")
+def create_kms_encryption_key(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    manager = _kms_manager()
+    key_id = manager.create_symmetric_key()
+    db.record_audit_event(
+        "kms.encryption_key.created", "success", int(time.time()),
+        details={"key_id": key_id, "admin_id": principal.key_id},
+    )
+    return {"key_id": key_id, "key_type": "AES-256-GCM", "status": "active"}
+
+
+@app.patch("/v1/admin/kms/keys/{key_id}")
+def change_kms_key_status(
+    key_id: str,
+    request: KmsKeyStatusRequest,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    if request.status not in {"active", "verify_only", "disabled"}:
+        raise HTTPException(status_code=422, detail="Invalid KMS key status")
+    manager = _kms_manager()
+    if not manager.set_key_status(key_id, request.status):
+        raise HTTPException(status_code=404, detail="KMS key not found")
+    db.record_audit_event(
+        "kms.key.status_changed", "success", int(time.time()),
+        details={"key_id": key_id, "status": request.status, "admin_id": principal.key_id},
+    )
+    return {"key_id": key_id, "status": request.status}
 
 
 @app.post("/v1/admin/credentials")
