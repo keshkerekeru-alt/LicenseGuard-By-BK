@@ -13,6 +13,17 @@ from .config import settings
 from . import db
 
 
+ALLOWED_ADMIN_ROLES = {
+    "license:issue",
+    "license:revoke",
+    "license:read",
+    "license:suspend",
+    "license:manage_devices",
+    "audit:read",
+    "*",
+}
+
+
 @dataclass(frozen=True)
 class AdminPrincipal:
     key_id: str
@@ -66,8 +77,15 @@ def _configured_keys() -> dict:
             or not isinstance(entry.get("sha256"), str)
             or len(entry["sha256"]) != 64
             or any(c not in "0123456789abcdef" for c in entry["sha256"])
+            or len(key_id) > 64
+            or any(ch.isspace() for ch in key_id)
             or not isinstance(entry.get("roles"), list)
-            or not all(isinstance(role, str) for role in entry["roles"])
+            or not entry["roles"]
+            or not all(
+                isinstance(role, str) and role in ALLOWED_ADMIN_ROLES
+                for role in entry["roles"]
+            )
+            or len(set(entry["roles"])) != len(entry["roles"])
             or not isinstance(entry.get("totp_secret"), str)
             or _invalid_base32_secret(entry["totp_secret"])
         ):
