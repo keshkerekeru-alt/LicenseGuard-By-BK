@@ -48,6 +48,8 @@ def test_sdk_activation_signature_matches_server_protocol():
     signature = identity.activation_signature(
         "challenge-id", "nonce-value", "license-jti", "installation-123456"
     )
+    assert "=" not in identity.public_key and "+" not in identity.public_key and "/" not in identity.public_key
+    assert "=" not in signature and "+" not in signature and "/" not in signature
     assert verify_installation_proof(identity.public_key, signature, message)
     assert not verify_installation_proof(identity.public_key, signature, message + "tampered")
 
