@@ -119,3 +119,39 @@ def test_admin_key_id_rejects_whitespace_and_overlong_values(monkeypatch):
         monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", json.dumps(config))
         with pytest.raises(RuntimeError, match="Invalid administrator key configuration"):
             admin_auth._configured_keys()
+
+
+@pytest.mark.parametrize("key_id", ["bad key", "bad/key", "bad\\nkey", "x" * 65, "_leading"])
+def test_admin_key_id_must_use_safe_identifier_characters(monkeypatch, key_id):
+    config = {
+        key_id: {
+            "sha256": hashlib.sha256(b"known-secret").hexdigest(),
+            "roles": ["license:read"],
+            "totp_secret": SECRET,
+        }
+    }
+    monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", json.dumps(config))
+    with pytest.raises(RuntimeError, match="Invalid administrator key configuration"):
+        admin_auth._configured_keys()
+
+
+def test_duplicate_admin_api_key_digests_are_rejected(monkeypatch):
+    digest = hashlib.sha256(b"same-secret").hexdigest()
+    config = {
+        key_id: {
+            "sha256": digest,
+            "roles": ["license:read"],
+            "totp_secret": SECRET,
+        }
+        for key_id in ("reader-a", "reader-b")
+    }
+    monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", json.dumps(config))
+    with pytest.raises(RuntimeError, match="Invalid administrator key configuration"):
+        admin_auth._configured_keys()
+
+
+def test_oversized_admin_api_key_is_rejected(monkeypatch, tmp_path):
+    _configure(monkeypatch, "valid-secret", ["license:read"], tmp_path)
+    with pytest.raises(HTTPException) as exc:
+        authenticate_admin("x" * 513, "license:read", _code())
+    assert exc.value.status_code == 401
