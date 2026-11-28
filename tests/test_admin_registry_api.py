@@ -11,8 +11,8 @@ BOOTSTRAP_TOTP = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 TEST_TIME = 1_700_000_000
 
 
-def _totp(secret):
-    return admin_auth._totp_code(secret, TEST_TIME // 30)
+def _totp(secret, now=TEST_TIME):
+    return admin_auth._totp_code(secret, now // 30)
 
 
 def test_admin_credential_api_create_list_update_and_revoke(monkeypatch, tmp_path):
@@ -36,7 +36,7 @@ def test_admin_credential_api_create_list_update_and_revoke(monkeypatch, tmp_pat
     def headers():
         return {
             "X-Admin-Api-Key": BOOTSTRAP_KEY,
-            "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP),
+            "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP, clock[0]),
         }
     created = client.post(
         "/v1/admin/credentials",
