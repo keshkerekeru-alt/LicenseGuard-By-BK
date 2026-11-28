@@ -280,9 +280,11 @@ def _initialize_postgres(connection):
            VALUES (2, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
         """CREATE OR REPLACE FUNCTION licenseguard_enqueue_audit_delivery()
-           RETURNS trigger LANGUAGE plpgsql AS $body$
+           RETURNS trigger LANGUAGE plpgsql
+           SET search_path = ''
+           AS $body$
            BEGIN
-               INSERT INTO audit_outbox(event_id, next_attempt_at)
+               INSERT INTO public.audit_outbox(event_id, next_attempt_at)
                VALUES (NEW.event_id, NEW.occurred_at);
                RETURN NEW;
            END;
@@ -301,7 +303,9 @@ def _initialize_postgres(connection):
            END;
            $body$""",
         """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
-           RETURNS trigger LANGUAGE plpgsql AS $body$
+           RETURNS trigger LANGUAGE plpgsql
+           SET search_path = ''
+           AS $body$
            BEGIN
                RAISE EXCEPTION 'audit_events are append-only';
            END;
@@ -936,6 +940,31 @@ def initialize_kms_schema():
                     retired_at BIGINT
                 )""")
                 connection.execute("ALTER TABLE private.licenseguard_kms_keys ENABLE ROW LEVEL SECURITY")
+                # Keep the vault inaccessible to API client roles. The application
+                # connects as the database owner and receives explicit table access.
+                connection.execute("REVOKE ALL ON SCHEMA private FROM PUBLIC")
+                connection.execute("GRANT USAGE ON SCHEMA private TO CURRENT_USER")
+                connection.execute(
+                    "REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM PUBLIC"
+                )
+                connection.execute(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE "
+                    "ON TABLE private.licenseguard_kms_keys TO CURRENT_USER"
+                )
+                connection.execute(
+                    """DO $kms_acl$
+                    BEGIN
+                      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+                        REVOKE ALL ON SCHEMA private FROM anon;
+                        REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM anon;
+                      END IF;
+                      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                        REVOKE ALL ON SCHEMA private FROM authenticated;
+                        REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM authenticated;
+                      END IF;
+                    END;
+                    $kms_acl$"""
+                )
                 table = "private.licenseguard_kms_keys"
             else:
                 connection.execute("""CREATE TABLE IF NOT EXISTS licenseguard_kms_keys (
