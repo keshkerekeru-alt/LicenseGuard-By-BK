@@ -30,8 +30,8 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 message = (
-    "LicenseGuard activation v1\\n"
-    f"{challenge_id}\\n{nonce}\\n{license_jti}\\n{installation_id}"
+    "LicenseGuard activation v1\n"
+    f"{challenge_id}\n{nonce}\n{license_jti}\n{installation_id}"
 )
 signature = b64url(installation_private_key.sign(message.encode("utf-8")))
 public_key = b64url(raw_32_byte_public_key)
