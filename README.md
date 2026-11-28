@@ -100,8 +100,14 @@ pytest
 
 ## Current scope / next milestones
 
-1. Add individual administrator accounts/session management and automated KMS lifecycle scheduling.
-2. Add external object-storage/SIEM delivery automation and operational monitoring.
-3. Add client SDK examples, packaging, and layered tamper-resistance guidance.
+Implemented capabilities include signed license issuance and verification, TOTP-protected administrator operations, device activation and deactivation, seat reuse, offline leases, append-only audit events, PostgreSQL/Redis support, authenticated Prometheus metrics, backup/export procedures, and a Python SDK.
+
+Remaining engineering milestones:
+
+1. Add administrator account lifecycle and credential rotation workflows, including managed KMS key rotation automation.
+2. Add reliable external audit delivery to object storage or SIEM with retry, delivery status, and integrity checks.
+3. Add SDKs for additional client platforms and end-to-end integration tests against real PostgreSQL, Redis, and AWS KMS test resources.
+4. Add a production deployment reference with TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
+5. Add stronger client-side hardening guidance while documenting that client-side controls cannot provide unbreakable DRM.
 
 Only use this software to protect software and systems you own or are authorized to administer.
