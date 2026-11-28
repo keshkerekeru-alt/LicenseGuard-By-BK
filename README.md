@@ -78,6 +78,10 @@ See `.env.example`. Never commit real private keys, API keys, or production secr
 
 Set `ENVIRONMENT=production` to enable fail-closed startup validation. Production requires PostgreSQL (`DATABASE_URL`), shared Redis rate limiting (`RATE_LIMIT_REDIS_URL`), AWS KMS signing (`AWS_KMS_KEY_ID`), a verification keyring (`LICENSE_VERIFY_KEYS_JSON`), and at least one scoped administrator in `ADMIN_API_KEYS_JSON` with TOTP. The `/ready` endpoint performs a database query and validates the verification keyring; in production it also loads and checks the active signing key against the configured key ID. Keep `/health` for liveness probes and `/ready` for readiness probes. `MAX_REQUEST_BODY_BYTES` defaults to 1 MiB. `HSTS_ENABLED` defaults to false and should be enabled only behind correctly configured HTTPS termination.
 
+## Operations
+
+See [backup, restore, and audit export procedures](docs/operations.md) for verified PostgreSQL backups, guarded restores, and chronological audit JSONL exports.
+
 ## Development
 
 ```bash
@@ -86,9 +90,8 @@ pytest
 
 ## Current scope / next milestones
 
-1. Add individual administrator accounts/session management and move audit logs to separately controlled storage.
-2. Add bounded offline leases and client SDK examples.
-3. Add automated key lifecycle scheduling, operational monitoring, and deployment hardening.
-4. Add packaging and layered tamper-resistance guidance.
+1. Add individual administrator accounts/session management and automated KMS lifecycle scheduling.
+2. Add external object-storage/SIEM delivery automation and operational monitoring.
+3. Add client SDK examples, packaging, and layered tamper-resistance guidance.
 
 Only use this software to protect software and systems you own or are authorized to administer.
