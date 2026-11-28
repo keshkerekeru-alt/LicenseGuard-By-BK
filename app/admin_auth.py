@@ -64,8 +64,7 @@ def _configured_keys() -> dict:
             or not isinstance(entry.get("roles"), list)
             or not all(isinstance(role, str) for role in entry["roles"])
             or not isinstance(entry.get("totp_secret"), str)
-            or not verify_totp(entry["totp_secret"], "000000")
-                and _invalid_base32_secret(entry["totp_secret"])
+            or _invalid_base32_secret(entry["totp_secret"])
         ):
             raise RuntimeError("Invalid administrator key configuration")
     return value
