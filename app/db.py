@@ -59,6 +59,23 @@ def initialize_database():
                 ON activations(license_id);
             CREATE INDEX IF NOT EXISTS idx_challenges_expiry
                 ON activation_challenges(expires_at);
+            CREATE TABLE IF NOT EXISTS audit_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                occurred_at INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                license_id TEXT,
+                installation_id TEXT,
+                outcome TEXT NOT NULL,
+                details_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_events_time
+                ON audit_events(occurred_at DESC, event_id DESC);
+            CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+                BEFORE UPDATE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+                BEFORE DELETE ON audit_events
+                BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
             """
         )
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(activations)")}
@@ -252,3 +269,54 @@ def revoke_license(license_id: str, now: int):
             (now, license_id),
         )
         return cursor.rowcount > 0
+
+
+def record_audit_event(event_type: str, outcome: str, now: int,
+                       license_id: str | None = None,
+                       installation_id: str | None = None,
+                       details: dict | None = None):
+    """Append a minimal, secret-free audit event."""
+    import json
+
+    initialize_database()
+    safe_details = details or {}
+    encoded = json.dumps(safe_details, sort_keys=True, separators=(",", ":"))
+    with _connection() as connection:
+        connection.execute(
+            """INSERT INTO audit_events
+               (occurred_at, event_type, license_id, installation_id, outcome, details_json)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (now, event_type, license_id, installation_id, outcome, encoded),
+        )
+
+
+def list_audit_events(limit: int = 100, before_event_id: int | None = None):
+    initialize_database()
+    with _connection() as connection:
+        if before_event_id is None:
+            rows = connection.execute(
+                """SELECT event_id, occurred_at, event_type, license_id,
+                          installation_id, outcome, details_json
+                   FROM audit_events ORDER BY event_id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                """SELECT event_id, occurred_at, event_type, license_id,
+                          installation_id, outcome, details_json
+                   FROM audit_events WHERE event_id < ?
+                   ORDER BY event_id DESC LIMIT ?""",
+                (before_event_id, limit),
+            ).fetchall()
+        return [
+            {
+                "event_id": row["event_id"],
+                "occurred_at": row["occurred_at"],
+                "event_type": row["event_type"],
+                "license_id": row["license_id"],
+                "installation_id": row["installation_id"],
+                "outcome": row["outcome"],
+                "details": json.loads(row["details_json"]),
+            }
+            for row in rows
+        ]
