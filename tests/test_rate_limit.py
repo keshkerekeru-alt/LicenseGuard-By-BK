@@ -81,3 +81,16 @@ def test_production_rate_limit_fails_closed_when_redis_is_unavailable(monkeypatc
     messages = _request(middleware)
     assert messages[0]["status"] == 503
     assert b"Rate limit service unavailable" in messages[1]["body"]
+
+
+def test_fail_closed_mode_rejects_missing_redis_configuration():
+    middleware = InMemoryRateLimitMiddleware(
+        app=None,
+        requests=10,
+        window_seconds=30,
+        redis_url="",
+        fail_closed=True,
+    )
+    messages = _request(middleware)
+    assert messages[0]["status"] == 503
+    assert b"Rate limit service unavailable" in messages[1]["body"]
