@@ -448,6 +448,19 @@ def _verify_postgres_schema(connection):
             if not value:
                 raise RuntimeError("database_runtime_rls_policy_missing")
 
+    path_row = connection.execute(
+        "SELECT current_schema() AS current_schema, current_schemas(false) AS schemas"
+    ).fetchone()
+    current_schema = path_row["current_schema"] if isinstance(path_row, dict) else path_row[0]
+    search_schemas = path_row["schemas"] if isinstance(path_row, dict) else path_row[1]
+    if (
+        len(schema_names) != 1
+        or current_schema not in schema_names
+        or not search_schemas
+        or any(name not in schema_names and name != "pg_catalog" for name in search_schemas)
+    ):
+        raise RuntimeError("database_runtime_search_path_unsafe")
+
     ownership = connection.execute(
         """SELECT EXISTS (
              SELECT 1 FROM pg_class c
