@@ -43,6 +43,27 @@ with LicenseGuardClient(os.environ["LICENSEGUARD_BASE_URL"]) as client:
 
 Generate an installation identity once and store its private key in OS-protected storage. Request a challenge, then call `activate` with the returned challenge_id and nonce, the license token, installation ID, and token_id as license_id. The SDK signs the newline-delimited proof locally with Ed25519.
 
+## Device administration
+
+The `license:manage_devices` administrator role can list device bindings and release a device seat. Both calls require a fresh TOTP:
+
+```python
+with LicenseGuardClient(os.environ["LICENSEGUARD_BASE_URL"]) as client:
+    devices = client.list_devices(
+        "LICENSE_ID",
+        admin_api_key=os.environ["LICENSEGUARD_ADMIN_API_KEY"],
+        admin_totp=os.environ["LICENSEGUARD_ADMIN_TOTP"],
+    )
+    result = client.deactivate_device(
+        "LICENSE_ID",
+        "installation-id-00000001",
+        admin_api_key=os.environ["LICENSEGUARD_ADMIN_API_KEY"],
+        admin_totp=os.environ["LICENSEGUARD_ADMIN_TOTP"],
+    )
+```
+
+Deactivation invalidates future online offline-lease issuance for that installation and frees one active device seat. Previously issued offline leases remain usable until they expire because an offline client cannot receive immediate revocation.
+
 ## Security
 
 - HTTPS required by default; plain HTTP is accepted only for 127.0.0.1 testing.
