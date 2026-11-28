@@ -5,7 +5,7 @@ Admin / Billing System
         |
         | HTTPS + Admin API key (starter only)
         v
-License Issuer API ----> Ed25519 private key (server secret / future KMS-HSM)
+License Issuer API ----> Ed25519 signing backend (local PEM or AWS KMS)
         |                         |
         |                         +--> SQLite license records
         |                                  |
@@ -31,7 +31,7 @@ License API ----> signature + claims + DB status + seat-limit enforcement
 
 ## Token profile
 
-Header: `{"alg":"EdDSA","typ":"LGT","v":1}`.
+Header: `{"alg":"EdDSA","kid":"<key-id>","typ":"LGT","v":1}`. Legacy headers without `kid` resolve to the `legacy` key.
 
 Claims: `iss`, `aud`, `sub`, `jti`, `iat`, `nbf`, `exp`, `product_id`, `features`, `max_devices`, `schema_version`.
 
@@ -43,6 +43,7 @@ The payload is canonicalized JSON and signed using Ed25519. The token is not enc
 - Verification: validates signature, required claims, issuer/audience, expiry, product, and matching persisted license record.
 - Activation Manager: transactional SQLite seat allocation; short-lived single-use challenges; Ed25519 proof of installation-key possession; immutable public-key binding per license installation.
 - Revocation Manager: admin-protected revocation timestamp; online verification and activation reject revoked licenses.
+- Signing Key Manager: key-ID-aware signing and verification; optional AWS KMS Ed25519 signing and multi-key verification ring for staged key rotation.
 
 ## Planned components
 
@@ -51,6 +52,7 @@ The payload is canonicalized JSON and signed using Ed25519. The token is not enc
 - Admin Security: RBAC, MFA, rate limits, and key lifecycle.
 - Bounded offline leases and client SDKs.
 - PostgreSQL migrations and multi-instance deployment hardening.
+- Automated key lifecycle scheduling and managed KMS key retirement.
 
 
 ## Offline leases
