@@ -11,13 +11,13 @@ This roadmap describes the direction of the project. It is not a promise of rele
 - Installation-bound offline leases with bounded expiry.
 - SQLite and PostgreSQL persistence.
 - Redis-backed shared rate limiting and authenticated Prometheus metrics.
-- Append-only audit events, backup/restore tooling, and audit JSONL export.
+- Append-only audit events, a transactional delivery outbox, HMAC-signed HTTPS SIEM forwarding with retries/dead-letter state, backup/restore tooling, and audit JSONL export.
 - Python SDK and automated test coverage.
 
 ## Next engineering priorities
 
 1. **Administrator identity hardening** — bootstrap migration, approval and recovery workflows, TOTP recovery, and safe encryption-key rotation. Database-managed credential creation, role updates, and revocation are now implemented; bootstrap credentials remain configuration-managed.
-2. **External audit delivery** — durable delivery to object storage or SIEM with retry, delivery state, and integrity verification.
+2. **External audit delivery validation** — staging SIEM verification, automated dead-letter replay, delivery integrity checks, and optional immutable object-storage archival. The transactional outbox and signed HTTPS webhook forwarder are implemented.
 3. **Integration validation** — repeatable end-to-end tests against real AWS KMS test resources. SQLite, PostgreSQL, and Redis are covered in CI; live AWS KMS signing is not.
 4. **Deployment reference** — container/deployment examples, TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
 5. **Additional SDKs** — evaluate .NET, Java, and JavaScript/TypeScript client libraries based on demand.
