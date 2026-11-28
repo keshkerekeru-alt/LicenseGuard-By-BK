@@ -21,17 +21,18 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Persistent SQLite license records.
 - Transactional device-seat allocation within a single SQLite database.
 - Server-side revocation state checked during online verification and activation.
-- Role-scoped administrator API keys for license issuance, revocation, and audit reading; legacy single-key mode remains for migration.
+- Role-scoped administrator API keys for license issuance, revocation, and audit reading.
+- TOTP MFA is required for every privileged administrator API request, including legacy single-key mode.
 - Process-local fixed-window rate limiting on `/v1/*` API paths, with bounded client tracking and HTTP 429 responses.
 
 ## Known limitations
 
 - SQLite is intended for local/single-instance MVP use; production multi-instance deployments should use PostgreSQL and tested transaction/locking semantics.
 - Device activations are now bound to installation-generated Ed25519 public keys using short-lived, single-use challenges. This proves possession of the private key, but it is not hardware-backed attestation and cannot stop a fully compromised client from invoking or extracting its key.
-- Administrator RBAC is currently role-scoped API keys, not individual user accounts or MFA. Key digests are configured through environment variables; protect the environment/secret manager and rotate keys by replacing the configured digest.
+- Administrator RBAC is currently role-scoped API keys, not individual user accounts or managed sessions. TOTP shared secrets are configured through environment variables; protect them in a secret manager, keep them separate from API keys, and provision recovery procedures.
 - The built-in rate limiter is in-memory and process-local; it resets on restart and does not coordinate across workers/instances. Production deployments need a trusted shared limiter (reverse proxy or Redis). It ignores forwarded IP headers by design.
 - Audit events are stored in the same SQLite database and are not tamper-proof against database-owner access; export them to separately controlled storage.
-- No production RBAC/MFA, KMS/HSM integration, key rotation, bounded offline lease, or authenticated device deactivation/recovery.
+- No individual administrator accounts/session management, KMS/HSM integration, key rotation, bounded offline lease, or authenticated device deactivation/recovery. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
 - Verification relies on server-side clock for online API checks; offline clients need a separately designed lease and clock-rollback strategy.
 - Automated tests run through GitHub Actions; a successful CI run is required for each release.
 
