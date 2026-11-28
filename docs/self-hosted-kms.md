@@ -53,3 +53,10 @@ This is the first self-hosted KMS implementation. It does not claim HSM-grade is
 - Do not replace the master key in place. This release does not provide an automated master-key rewrap/rotation procedure. A master-key rotation requires a separately reviewed migration that unwraps and rewraps every key, verifies public-key fingerprints, and preserves rollback capability.
 - Back up the database and master key as a coordinated recovery set. Record the active signing key ID and the corresponding verification-key ring in the same recovery procedure.
 - Before retiring a signing key, publish and deploy its public verification key to every verifier and confirm that all previously issued licenses remain verifiable.
+
+
+## Database runtime-role requirement
+
+The KMS vault table is placed in the non-public `private` schema, with grants withheld from `PUBLIC`, `anon`, and `authenticated`. This does **not** make a Supabase owner or superuser connection a least-privilege application identity: table owners and roles with `BYPASSRLS` can bypass row-level security.
+
+Before production release, provision and test a dedicated runtime database identity with only the permissions required by LicenseGuard. Do not assume that changing the connection username alone is sufficient: the rest of the application tables also use row-level security, so the complete role grants and policies must be designed and tested together. Keep the Supabase project owner credentials out of the running application. Until that least-privilege database design is complete, the database security boundary is not production-hardened.
