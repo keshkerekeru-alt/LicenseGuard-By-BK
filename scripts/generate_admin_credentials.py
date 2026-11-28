@@ -4,7 +4,10 @@ import hashlib
 import json
 import secrets
 from urllib.parse import quote
+import re
 
+
+KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\Z")
 
 ALLOWED_ROLES = {
     "license:issue",
@@ -19,8 +22,8 @@ ALLOWED_ROLES = {
 def create_credentials(key_id: str, roles: list[str], issuer: str = "LicenseGuard by BK"):
     key_id = key_id.strip()
     roles = sorted(set(roles))
-    if not key_id or len(key_id) > 64 or any(ch.isspace() for ch in key_id):
-        raise ValueError("key_id must be 1-64 non-whitespace characters")
+    if not KEY_ID_PATTERN.fullmatch(key_id):
+        raise ValueError("key_id must start with a letter or digit and contain only letters, digits, dot, underscore, colon, or hyphen (max 64 characters)")
     if not roles or any(role not in ALLOWED_ROLES for role in roles):
         raise ValueError("Select one or more supported administrator roles")
 
