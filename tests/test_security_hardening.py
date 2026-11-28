@@ -108,3 +108,45 @@ def test_development_configuration_does_not_require_production_services(monkeypa
     monkeypatch.setattr(settings, "license_verify_keys_json", "")
     monkeypatch.setattr(settings, "admin_api_keys_json", "")
     validate_production_configuration()
+
+
+
+def _configure_valid_production_base(monkeypatch):
+    import base64
+    from cryptography.fernet import Fernet
+    import app.main as main
+
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "database_url", "postgresql://db.example/licenseguard")
+    monkeypatch.setattr(settings, "rate_limit_redis_url", "redis://localhost:6379/0")
+    monkeypatch.setattr(settings, "license_verify_keys_json", '{"active":"public-key"}')
+    monkeypatch.setattr(settings, "license_signing_kid", "active")
+    monkeypatch.setattr(settings, "admin_api_keys_json", '{"bootstrap":{}}')
+    monkeypatch.setattr(settings, "admin_credential_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(settings, "max_request_body_bytes", 1_048_576)
+    monkeypatch.setattr(settings, "metrics_enabled", False)
+    monkeypatch.setattr(settings, "license_signing_kms_key_id", "lgk_test")
+    monkeypatch.setattr(
+        settings, "licenseguard_kms_master_key",
+        base64.b64encode(b"m" * 32).decode("ascii"),
+    )
+    monkeypatch.setattr(settings, "aws_kms_key_id", "")
+    monkeypatch.setattr(settings, "aws_region", "")
+    monkeypatch.setattr(settings, "license_signing_private_key", "")
+    monkeypatch.setattr(main, "_verification_keys", lambda: {"active": object()})
+    monkeypatch.setattr(
+        main, "_configured_keys",
+        lambda: {"bootstrap": {"roles": ["admin:manage"]}},
+    )
+
+
+def test_production_configuration_accepts_self_hosted_kms(monkeypatch):
+    _configure_valid_production_base(monkeypatch)
+    validate_production_configuration()
+
+
+def test_production_configuration_rejects_invalid_self_hosted_kms_master_key(monkeypatch):
+    _configure_valid_production_base(monkeypatch)
+    monkeypatch.setattr(settings, "licenseguard_kms_master_key", "not-valid-base64")
+    with pytest.raises(RuntimeError, match="LICENSEGUARD_KMS_MASTER_KEY"):
+        validate_production_configuration()
