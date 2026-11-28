@@ -90,3 +90,32 @@ def test_same_totp_step_cannot_be_reused(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as exc:
         authenticate_admin("one-time-secret", "audit:read", _code())
     assert exc.value.status_code == 401
+
+
+@pytest.mark.parametrize("roles", [["unknown:permission"], [], ["license:read", "license:read"]])
+def test_invalid_admin_roles_fail_closed(monkeypatch, roles):
+    config = {
+        "operator-a": {
+            "sha256": hashlib.sha256(b"known-secret").hexdigest(),
+            "roles": roles,
+            "totp_secret": SECRET,
+        }
+    }
+    monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", json.dumps(config))
+    with pytest.raises(RuntimeError, match="Invalid administrator key configuration"):
+        admin_auth._configured_keys()
+
+
+def test_admin_key_id_rejects_whitespace_and_overlong_values(monkeypatch):
+    digest = hashlib.sha256(b"known-secret").hexdigest()
+    for key_id in ("bad key", "x" * 65):
+        config = {
+            key_id: {
+                "sha256": digest,
+                "roles": ["license:read"],
+                "totp_secret": SECRET,
+            }
+        }
+        monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", json.dumps(config))
+        with pytest.raises(RuntimeError, match="Invalid administrator key configuration"):
+            admin_auth._configured_keys()
