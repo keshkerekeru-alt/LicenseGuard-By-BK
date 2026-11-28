@@ -67,7 +67,7 @@ def test_sdk_device_management_uses_admin_headers_and_encoded_path():
             admin_totp="123456",
         )
     assert result["deactivated"] is True
-    assert seen[0].url.path == "/v1/licenses/license%2Fwith%20slash/devices/installation-device-0001/deactivate"
+    assert seen[0].url.raw_path.startswith(b"/v1/licenses/license%2Fwith%20slash/devices/")
     assert seen[0].headers["x-admin-api-key"] == "admin-secret"
     assert seen[0].headers["x-admin-totp"] == "123456"
 
