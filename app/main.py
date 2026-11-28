@@ -22,7 +22,7 @@ from .service import issue_license, verify_license, issue_offline_lease
 from .rate_limit import InMemoryRateLimitMiddleware
 from .admin_auth import authenticate_admin
 
-app = FastAPI(title=settings.app_name, version="0.6.0", description="Ed25519-backed software license service")
+app = FastAPI(title=settings.app_name, version="0.7.0", description="Ed25519-backed software license service")
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     requests=settings.rate_limit_requests,
