@@ -1093,11 +1093,38 @@ def initialize_kms_schema(force_migrate: bool = False):
                 is_production = settings.environment.strip().lower() in {"production", "prod"}
                 if is_production and not force_migrate:
                     row = connection.execute(
-                        "SELECT to_regclass('private.licenseguard_kms_keys') AS object_name"
+                        """SELECT c.relrowsecurity,
+                                  c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                                    AS owned_by_runtime
+                           FROM pg_class c
+                           WHERE c.oid = to_regclass('private.licenseguard_kms_keys')"""
                     ).fetchone()
-                    value = row["object_name"] if isinstance(row, dict) else row[0]
-                    if value is None:
+                    if row is None:
                         raise RuntimeError("kms_schema_not_migrated")
+                    rls_enabled = row["relrowsecurity"] if isinstance(row, dict) else row[0]
+                    owned_by_runtime = row["owned_by_runtime"] if isinstance(row, dict) else row[1]
+                    if not rls_enabled or owned_by_runtime:
+                        raise RuntimeError("kms_schema_unsafe")
+                    policy = connection.execute(
+                        """SELECT EXISTS (
+                             SELECT 1 FROM pg_policies
+                             WHERE schemaname = 'private'
+                               AND tablename = 'licenseguard_kms_keys'
+                               AND current_user::name = ANY(roles)
+                               AND cmd IN ('ALL')
+                           ) AS policy_exists"""
+                    ).fetchone()
+                    policy_exists = policy["policy_exists"] if isinstance(policy, dict) else policy[0]
+                    if not policy_exists:
+                        raise RuntimeError("kms_runtime_rls_policy_missing")
+                    for privilege in ("SELECT", "INSERT", "UPDATE"):
+                        granted = connection.execute(
+                            "SELECT has_table_privilege(current_user, 'private.licenseguard_kms_keys', ?) AS granted",
+                            (privilege,),
+                        ).fetchone()
+                        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+                        if not value:
+                            raise RuntimeError("kms_runtime_privileges_incomplete")
                     _kms_initialized_targets.add(target)
                     return
                 connection.execute("CREATE SCHEMA IF NOT EXISTS private")
