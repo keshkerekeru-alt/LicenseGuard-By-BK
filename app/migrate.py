@@ -18,7 +18,7 @@ def main() -> None:
     # The DATABASE_URL used here must belong to a controlled migration identity,
     # never the restricted runtime login. The command is intentionally separate
     # from FastAPI startup and readiness.
-    db.initialize_database(force_migrate=True)
+    # KMS bootstrap also invokes the shared PostgreSQL schema migration once.
     db.initialize_kms_schema(force_migrate=True)
     print("LicenseGuard PostgreSQL schema migrations completed.")
 
