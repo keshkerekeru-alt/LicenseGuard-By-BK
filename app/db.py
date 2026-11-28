@@ -988,16 +988,24 @@ def kms_list_keys():
         return [dict(row) for row in rows]
 
 
-def kms_set_key_status(key_id: str, status: str, retired_at: int | None = None) -> bool:
+def kms_set_key_status(key_id: str, status: str, retired_at: int | None = None,
+                       expected_status: str | None = None) -> bool:
     if status not in {"active", "verify_only", "disabled"}:
         raise ValueError("invalid KMS key status")
     initialize_kms_schema()
     table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
     with _connection() as connection:
-        cursor = connection.execute(
-            f"UPDATE {table} SET status = ?, retired_at = ? WHERE key_id = ?",
-            (status, retired_at, key_id),
-        )
+        if expected_status is None:
+            cursor = connection.execute(
+                f"UPDATE {table} SET status = ?, retired_at = ? WHERE key_id = ?",
+                (status, retired_at, key_id),
+            )
+        else:
+            cursor = connection.execute(
+                f"UPDATE {table} SET status = ?, retired_at = ? "
+                "WHERE key_id = ? AND status = ?",
+                (status, retired_at, key_id, expected_status),
+            )
         return cursor.rowcount == 1
 
 
