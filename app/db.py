@@ -114,6 +114,17 @@ def create_activation_challenge(license_id: str, installation_id: str,
         return True, "created"
 
 
+def get_activation_challenge(challenge_id: str):
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            """SELECT challenge_id, license_id, installation_id, nonce, expires_at, consumed_at
+               FROM activation_challenges WHERE challenge_id = ?""",
+            (challenge_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def bind_device(license_id: str, installation_id: str, public_key: str,
                 challenge_id: str, now: int):
     initialize_database()
