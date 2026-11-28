@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     license_audience: str = "licenseguard-client"
     admin_api_key: str = "change-me"
     admin_api_keys_json: str = ""
+    admin_totp_secret: str = ""
     license_signing_private_key: str = ""
     license_verify_public_key: str = ""
     max_license_ttl_seconds: int = 31_536_000
