@@ -119,6 +119,12 @@ def validate_production_configuration() -> None:
         problems.append("LICENSE_VERIFY_KEYS_JSON is required in production")
     if not settings.license_signing_kid.strip():
         problems.append("LICENSE_SIGNING_KID is required in production")
+    else:
+        try:
+            if settings.license_signing_kid not in _verification_keys():
+                problems.append("LICENSE_SIGNING_KID must exist in LICENSE_VERIFY_KEYS_JSON")
+        except Exception:
+            problems.append("LICENSE_VERIFY_KEYS_JSON is invalid")
     if not settings.admin_api_keys_json.strip():
         problems.append("ADMIN_API_KEYS_JSON with scoped keys and TOTP is required in production")
     else:
@@ -148,12 +154,20 @@ def health():
 
 
 @app.get("/ready")
-def readiness():
+async def readiness():
     try:
         db.check_database_connection()
         _verification_keys()
         if settings.environment.strip().lower() in {"production", "prod"}:
             _signer()
+        if settings.rate_limit_redis_url.strip():
+            redis_client = Redis.from_url(settings.rate_limit_redis_url, decode_responses=False)
+            try:
+                await redis_client.ping()
+            finally:
+                await redis_client.aclose()
+        elif settings.environment.strip().lower() in {"production", "prod"}:
+            raise RuntimeError("Redis is required in production")
         return {"status": "ready"}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Service not ready") from exc
