@@ -2,7 +2,7 @@
 
 ## Status
 
-**Design only — not applied to the production Supabase project.** The current application is not yet compatible with a restricted runtime role because startup performs DDL and schema grants. Do not create the role and switch `DATABASE_URL` until the application has a separate owner-run migration/bootstrap path and passes the role integration tests.
+**Partially implemented on the feature branch; not applied to the production Supabase project.** Production application startup now verifies the existing schema instead of applying DDL, and an explicit owner-run migration command exists. A restricted runtime role is still not ready: the complete table grants/RLS policy set and role-based integration tests are outstanding. Do not switch the production `DATABASE_URL` until those checks pass.
 
 ## Why the current owner connection is unsafe
 
@@ -12,7 +12,7 @@ There is a second, independent blocker: `initialize_database()` executes `CREATE
 
 ## Required code separation before provisioning
 
-1. Move PostgreSQL DDL, trigger/function creation, schema changes, and migration-version writes into an explicit owner-run deployment migration/bootstrap command.
+1. Keep all PostgreSQL DDL, trigger/function creation, schema changes, and migration-version writes in the explicit owner-run deployment migration/bootstrap command; the first separation is implemented, but the bootstrap still needs a fully versioned migration framework.
 2. Keep the web process startup path read-only with respect to schema: verify connectivity and required schema/version, then fail startup/readiness if the schema is missing or outdated. It must not attempt to repair schema automatically.
 3. Move KMS schema creation and grants into the same owner-run migration. Runtime KMS operations should only read, insert, and update key rows.
 4. Ensure migration execution is not reachable through public API routes and is not run automatically by every Vercel instance.
