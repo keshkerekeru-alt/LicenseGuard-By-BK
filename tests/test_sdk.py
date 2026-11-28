@@ -111,9 +111,9 @@ def test_sdk_license_lifecycle_methods_use_admin_auth_and_safe_urls():
 
     assert seen[0].url.path == "/v1/licenses"
     assert seen[0].url.params["q"] == "customer & product"
-    assert seen[1].url.path == "/v1/licenses/license%2Fone"
-    assert seen[2].url.path == "/v1/licenses/license%2Fone/suspend"
+    assert seen[1].url.raw_path.startswith(b"/v1/licenses/license%2Fone")
+    assert seen[2].url.raw_path.startswith(b"/v1/licenses/license%2Fone/suspend")
     assert seen[2].url.params["reason"] == "payment review & fraud"
-    assert seen[3].url.path == "/v1/licenses/license%2Fone/reactivate"
+    assert seen[3].url.raw_path.startswith(b"/v1/licenses/license%2Fone/reactivate")
     assert all(request.headers["x-admin-api-key"] == "admin-secret" for request in seen)
     assert all(request.headers["x-admin-totp"] == "123456" for request in seen)
