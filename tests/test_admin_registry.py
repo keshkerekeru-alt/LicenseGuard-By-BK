@@ -77,3 +77,17 @@ def test_registry_allows_admin_rotation_before_revoking_old_key(monkeypatch, tmp
     assert db.revoke_admin_credential("old-admin", 102, "new-admin") == (
         True, "revoked"
     )
+
+
+def test_registry_prevents_removing_last_wildcard_admin(monkeypatch, tmp_path):
+    _database(monkeypatch, tmp_path)
+    db.create_admin_credential(
+        "wildcard-admin", hashlib.sha256(b"wildcard-key").hexdigest(),
+        ["*"], "encrypted-totp", 100, "bootstrap"
+    )
+    assert db.update_admin_credential_roles(
+        "wildcard-admin", ["license:read"], 101, "wildcard-admin"
+    ) == (False, "last_admin")
+    assert db.revoke_admin_credential(
+        "wildcard-admin", 102, "wildcard-admin"
+    ) == (False, "last_admin")
