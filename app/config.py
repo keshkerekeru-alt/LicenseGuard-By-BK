@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     admin_api_key: str = "change-me"
     admin_api_keys_json: str = ""
     admin_totp_secret: str = ""
+    admin_credential_encryption_key: str = ""
     license_signing_private_key: str = ""
     license_verify_public_key: str = ""
     license_verify_keys_json: str = ""
