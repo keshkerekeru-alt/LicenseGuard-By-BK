@@ -38,7 +38,13 @@ class InstallationIdentity:
         self, challenge_id: str, nonce: str, license_id: str, installation_id: str
     ) -> str:
         key = Ed25519PrivateKey.from_private_bytes(self.private_key)
-        message = "\n".join((\n            "LicenseGuard activation v1",\n            challenge_id,\n            nonce,\n            license_id,\n            installation_id,\n        )).encode("utf-8")
+        message = "\\n".join((
+            "LicenseGuard activation v1",
+            challenge_id,
+            nonce,
+            license_id,
+            installation_id,
+        )).encode("utf-8")
         return base64.b64encode(key.sign(message)).decode("ascii")
 
 
