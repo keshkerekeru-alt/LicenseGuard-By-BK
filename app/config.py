@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     rate_limit_redis_key_prefix: str = "licenseguard:ratelimit:"
     max_request_body_bytes: int = 1_048_576
     hsts_enabled: bool = False
+    metrics_enabled: bool = False
+    metrics_bearer_token: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
