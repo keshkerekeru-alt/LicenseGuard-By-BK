@@ -81,19 +81,26 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
     connection.execute(
         sql.SQL("REVOKE CREATE ON SCHEMA private FROM PUBLIC")
     )
+    database_id = sql.Identifier(connection.info.dbname)
     connection.execute(
-        sql.SQL("REVOKE CREATE ON SCHEMA {} FROM {}").format(schema_id, role_id)
+        sql.SQL("REVOKE ALL ON SCHEMA {} FROM {}").format(schema_id, role_id)
     )
     connection.execute(
-        sql.SQL("REVOKE CREATE ON SCHEMA private FROM {}").format(role_id)
+        sql.SQL("REVOKE ALL ON SCHEMA private FROM {}").format(role_id)
     )
     connection.execute(
-        sql.SQL("REVOKE CREATE ON DATABASE {} FROM {}").format(
-            sql.Identifier(connection.info.dbname), role_id
-        )
+        sql.SQL("REVOKE ALL ON DATABASE {} FROM {}").format(database_id, role_id)
+    )
+    connection.execute(
+        sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(database_id, role_id)
     )
     connection.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {}, private TO {}").format(schema_id, role_id)
+    )
+    connection.execute(
+        sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {} FROM {}").format(
+            schema_id, role_id
+        )
     )
 
     # Remove client-facing privileges from the LicenseGuard tables. The Supabase
@@ -126,7 +133,9 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
         )
         if table == "schema_migrations":
             connection.execute(
-                sql.SQL("REVOKE ALL ON TABLE {}.{} FROM PUBLIC").format(schema_id, table_id)
+                sql.SQL("REVOKE ALL ON TABLE {}.{} FROM PUBLIC, {}").format(
+                    schema_id, table_id, role_id
+                )
             )
             connection.execute(
                 sql.SQL("GRANT SELECT ON TABLE {}.{} TO {}").format(
@@ -146,7 +155,9 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
             )
         elif table == "audit_events":
             connection.execute(
-                sql.SQL("REVOKE ALL ON TABLE {}.{} FROM PUBLIC").format(schema_id, table_id)
+                sql.SQL("REVOKE ALL ON TABLE {}.{} FROM PUBLIC, {}").format(
+                    schema_id, table_id, role_id
+                )
             )
             connection.execute(
                 sql.SQL("GRANT SELECT, INSERT ON TABLE {}.{} TO {}").format(
@@ -174,7 +185,9 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
                     )
         else:
             connection.execute(
-                sql.SQL("REVOKE ALL ON TABLE {}.{} FROM PUBLIC").format(schema_id, table_id)
+                sql.SQL("REVOKE ALL ON TABLE {}.{} FROM PUBLIC, {}").format(
+                    schema_id, table_id, role_id
+                )
             )
             connection.execute(
                 sql.SQL("GRANT SELECT, INSERT, UPDATE ON TABLE {}.{} TO {}").format(
@@ -210,7 +223,9 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
 
     connection.execute("ALTER TABLE private.licenseguard_kms_keys ENABLE ROW LEVEL SECURITY")
     connection.execute(
-        "REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM PUBLIC"
+        sql.SQL("REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM PUBLIC, {}").format(
+            role_id
+        )
     )
     connection.execute(
         sql.SQL("GRANT SELECT, INSERT, UPDATE ON TABLE private.licenseguard_kms_keys TO {}").format(
