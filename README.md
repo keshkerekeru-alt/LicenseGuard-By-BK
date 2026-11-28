@@ -59,7 +59,7 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 - Issuance and revocation require role-scoped administrator credentials and TOTP MFA.
 - License records and device activations use SQLite by default; set `DATABASE_URL` to use PostgreSQL for production and multi-instance deployments.
 - Activation seat allocation uses `BEGIN IMMEDIATE` on SQLite and a PostgreSQL `SELECT ... FOR UPDATE` lock on the parent license row to prevent concurrent requests from exceeding the device limit.
-- Online verification checks the server-side license record and revocation state.
+- Online verification checks the server-side license record, suspension state, and revocation state.
 - Optional Redis rate limiting shares counters across workers and application instances using an atomic Lua script.
 - If Redis is unavailable, the limiter falls back to bounded process-local counters; this preserves availability but is not globally consistent during an outage.
 - This is a starter implementation, not unbreakable DRM. Offline revocation cannot take effect until a client reconnects or its offline lease expires.
@@ -76,7 +76,7 @@ cp .env.example .env
 python scripts/generate_keys.py
 ```
 
-Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output for local development. For AWS KMS, install `pip install -e ".[kms]"`, configure `AWS_KMS_KEY_ID`, `AWS_REGION`, `LICENSE_SIGNING_KID`, and `LICENSE_VERIFY_KEYS_JSON`; see [Signing key management](docs/signing-key-management.md). Generate an MFA secret with `python scripts/generate_admin_totp.py`, add it as `ADMIN_TOTP_SECRET`, and set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, roles (`license:issue`, `license:revoke`, `audit:read`, or `*`), and a unique Base32 `totp_secret` per administrator key. When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key and `ADMIN_TOTP_SECRET` are ignored. Keep all secrets in a secret manager; never commit them. SQLite is the default database. Set `DATABASE_URL` to a PostgreSQL URI to switch backends. For shared rate limiting, run Redis and set `RATE_LIMIT_REDIS_URL=redis://localhost:6379/0`. Configure `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, and `RATE_LIMIT_REDIS_KEY_PREFIX` as required.
+Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output for local development. For AWS KMS, install `pip install -e ".[kms]"`, configure `AWS_KMS_KEY_ID`, `AWS_REGION`, `LICENSE_SIGNING_KID`, and `LICENSE_VERIFY_KEYS_JSON`; see [Signing key management](docs/signing-key-management.md). Generate an MFA secret with `python scripts/generate_admin_totp.py`, add it as `ADMIN_TOTP_SECRET`, and set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, roles (`license:issue`, `license:revoke`, `license:read`, `license:suspend`, `license:manage_devices`, `audit:read`, or `*`), and a unique Base32 `totp_secret` per administrator key. When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key and `ADMIN_TOTP_SECRET` are ignored. Keep all secrets in a secret manager; never commit them. SQLite is the default database. Set `DATABASE_URL` to a PostgreSQL URI to switch backends. For shared rate limiting, run Redis and set `RATE_LIMIT_REDIS_URL=redis://localhost:6379/0`. Configure `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, and `RATE_LIMIT_REDIS_KEY_PREFIX` as required.
 
 Run:
 
@@ -96,7 +96,7 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
 - `POST /v1/licenses/offline-lease` — issue a 5-minute to 7-day Ed25519-signed offline lease for an activated installation
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
-- `GET /v1/licenses/{license_id}/devices` — list active and deactivated device bindings without exposing installation public keys (requires `license:manage_devices` role and both administrator headers)
+- `GET /v1/licenses` — search and paginate license records (requires `license:read` role and administrator headers)\n- `GET /v1/licenses/{license_id}` — inspect one license record and lifecycle status (requires `license:read` role and administrator headers)\n- `POST /v1/licenses/{license_id}/suspend` — temporarily suspend a license (requires `license:suspend` role and administrator headers)\n- `POST /v1/licenses/{license_id}/reactivate` — reactivate a suspended license (requires `license:suspend` role and administrator headers)\n- `GET /v1/licenses/{license_id}/devices` — list active and deactivated device bindings without exposing installation public keys (requires `license:manage_devices` role and both administrator headers)
 - `POST /v1/licenses/{license_id}/devices/{installation_id}/deactivate` — deactivate a device and release its seat while retaining a revocation timestamp (requires `license:manage_devices` role and both administrator headers)
 - `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)
 
