@@ -22,7 +22,7 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Transactional device-seat allocation within a single SQLite database.
 - Server-side revocation state checked during online verification and activation.
 - Role-scoped administrator API keys for license issuance, revocation, and audit reading.
-- TOTP MFA is required for every privileged administrator API request, including legacy single-key mode.
+- TOTP MFA is required for every privileged administrator API request, including legacy single-key mode; accepted TOTP time steps are stored to prevent replay.
 - Process-local fixed-window rate limiting on `/v1/*` API paths, with bounded client tracking and HTTP 429 responses.
 
 ## Known limitations
