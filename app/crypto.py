@@ -121,6 +121,10 @@ def validate_offline_lease(
         current = int(time.time()) if now is None else now
         if claims["schema_version"] != 1:
             return False, "unsupported_schema_version", None
+        if not isinstance(claims["iss"], str) or not claims["iss"] or not isinstance(claims["aud"], str) or not claims["aud"]:
+            return False, "invalid_issuer_or_audience", None
+        if not all(isinstance(claims[k], str) and claims[k] for k in ("jti", "license_jti", "installation_id", "product_id", "device_key_sha256")):
+            return False, "invalid_identity_claims", None
         if any(type(claims[k]) is not int for k in ("iat", "nbf", "exp")):
             return False, "invalid_time_claims", None
         if claims["iat"] > current or claims["nbf"] > current:
