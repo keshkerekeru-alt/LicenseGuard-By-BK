@@ -366,10 +366,10 @@ def _verify_postgres_schema(connection):
 def initialize_database(force_migrate: bool = False):
     """Prepare local/dev schemas; production runtime only verifies owner-run migrations."""
     target = _target_key()
-    if target in _initialized_targets:
+    if target in _initialized_targets and not force_migrate:
         return
     with _initialize_lock:
-        if target in _initialized_targets:
+        if target in _initialized_targets and not force_migrate:
             return
         with _connection() as connection:
             if _backend() == "postgres":
@@ -947,10 +947,10 @@ def initialize_kms_schema(force_migrate: bool = False):
     """Prepare KMS metadata in dev/migrations; production runtime only verifies it."""
     initialize_database(force_migrate=force_migrate)
     target = _target_key()
-    if target in _kms_initialized_targets:
+    if target in _kms_initialized_targets and not force_migrate:
         return
     with _initialize_lock:
-        if target in _kms_initialized_targets:
+        if target in _kms_initialized_targets and not force_migrate:
             return
         with _connection() as connection:
             if _backend() == "postgres":
