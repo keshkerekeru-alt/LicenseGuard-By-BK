@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://licenseguard.example/schemas/license-claims-v1.schema.json",
+  "title": "LicenseGuard License Claims v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["iss", "aud", "sub", "jti", "iat", "nbf", "exp", "product_id", "features", "max_devices", "schema_version"],
+  "properties": {
+    "iss": {"type": "string", "minLength": 1},
+    "aud": {"type": "string", "minLength": 1},
+    "sub": {"type": "string", "minLength": 1, "maxLength": 200},
+    "jti": {"type": "string", "minLength": 1, "maxLength": 200},
+    "iat": {"type": "integer", "minimum": 0},
+    "nbf": {"type": "integer", "minimum": 0},
+    "exp": {"type": "integer", "minimum": 1},
+    "product_id": {"type": "string", "minLength": 1, "maxLength": 100},
+    "features": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "max_devices": {"type": "integer", "minimum": 1},
+    "schema_version": {"const": 1}
+  }
+}
