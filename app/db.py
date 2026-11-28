@@ -158,6 +158,8 @@ def _initialize_sqlite(connection):
                 INSERT INTO audit_outbox(event_id, next_attempt_at)
                 VALUES (NEW.event_id, NEW.occurred_at);
             END;
+        INSERT OR IGNORE INTO audit_outbox(event_id, next_attempt_at)
+            SELECT event_id, occurred_at FROM audit_events;
         CREATE INDEX IF NOT EXISTS idx_audit_events_time
             ON audit_events(occurred_at DESC, event_id DESC);
         CREATE TRIGGER IF NOT EXISTS audit_events_no_update
@@ -325,6 +327,9 @@ def _initialize_postgres(connection):
              END IF;
            END;
            $$""",
+        """INSERT INTO audit_outbox(event_id, next_attempt_at)
+           SELECT event_id, occurred_at FROM audit_events
+           ON CONFLICT(event_id) DO NOTHING""",
         """INSERT INTO schema_migrations(version, applied_at)
            VALUES (1, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
