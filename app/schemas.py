@@ -29,10 +29,25 @@ class VerifyLicenseResponse(BaseModel):
     claims: dict | None = None
 
 
+class ActivationChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=16_384)
+    installation_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class ActivationChallengeResponse(BaseModel):
+    challenge_id: str
+    nonce: str
+    expires_in_seconds: int
+
+
 class ActivateDeviceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=20, max_length=16_384)
     installation_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+    challenge_id: str = Field(min_length=36, max_length=36)
+    public_key: str = Field(min_length=40, max_length=64)
+    signature: str = Field(min_length=80, max_length=100)
 
 
 class ActivateDeviceResponse(BaseModel):
