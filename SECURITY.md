@@ -22,7 +22,7 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Persistent SQLite license records.
 - Transactional device-seat allocation within a single SQLite database.
 - Server-side suspension and revocation state checked during online verification, activation, and new offline-lease issuance.\n- Role-scoped administrator API keys for license listing, inspection, suspension/reactivation, device management, issuance, revocation, and audit reading; lifecycle state changes append audit events transactionally.
-- Role-scoped administrator API keys for license issuance, revocation, and audit reading.
+- Role-scoped administrator API keys for license listing, inspection, issuance, suspension/reactivation, device management, revocation, and audit reading.
 - TOTP MFA is required for every privileged administrator API request, including legacy single-key mode; accepted TOTP time steps are stored to prevent replay.
 - Fixed-window rate limiting on `/v1/*` API paths, with HTTP 429 responses.
 - Bounded API request bodies (default 1 MiB), no-store cache headers for API responses, and baseline browser security headers.
