@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     license_signing_private_key: str = ""
     license_verify_public_key: str = ""
     max_license_ttl_seconds: int = 31_536_000
+    database_path: str = ".licenseguard.sqlite3"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
