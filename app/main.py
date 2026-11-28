@@ -545,7 +545,14 @@ def change_kms_key_status(
             detail="Switch LICENSE_SIGNING_KMS_KEY_ID to another verified key before retiring the active signer",
         )
     manager = _kms_manager()
-    if not manager.set_key_status(key_id, request.status):
+    try:
+        updated = manager.set_key_status(key_id, request.status)
+    except Exception as exc:
+        from .kms import KmsError
+        if isinstance(exc, KmsError):
+            raise HTTPException(status_code=409, detail="kms_key_transition_not_permitted") from exc
+        raise
+    if not updated:
         raise HTTPException(status_code=404, detail="KMS key not found")
     db.record_audit_event(
         "kms.key.status_changed", "success", int(time.time()),
