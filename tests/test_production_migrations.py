@@ -20,15 +20,46 @@ class _ReadOnlySchemaConnection:
         self.migration_version = migration_version
         self.kms_exists = kms_exists
 
-    def execute(self, sql, params=()):
-        self.statements.append(sql)
-        if "MAX(version)" in sql:
+    def execute(self, query, params=()):
+        self.statements.append(query)
+        if "MAX(version)" in query:
             return _Result({"version": self.migration_version})
-        if "to_regclass('private.licenseguard_kms_keys')" in sql:
+        if "rolcanlogin" in query:
+            return _Result({
+                "rolcanlogin": True, "rolinherit": False, "rolsuper": False,
+                "rolcreatedb": False, "rolcreaterole": False,
+                "rolreplication": False, "rolbypassrls": False,
+            })
+        if "pg_auth_members" in query:
+            return _Result({"has_memberships": False})
+        if "has_schema_privilege" in query and "has_ddl_privileges" in query:
+            return _Result({"has_ddl_privileges": False})
+        if "relrowsecurity" in query and "private.licenseguard_kms_keys" in query:
+            if not self.kms_exists:
+                return _Result(None)
+            return _Result({"relrowsecurity": True, "owned_by_runtime": False})
+        if "relrowsecurity" in query and "to_regclass(?)" in query:
+            return _Result({
+                "nspname": "public", "relname": params[0],
+                "relrowsecurity": True, "owned_by_runtime": False,
+            })
+        if "has_table_privilege" in query:
+            return _Result({"granted": True})
+        if "pg_policies" in query:
+            return _Result({"policy_exists": True})
+        if "owns_application_objects" in query:
+            return _Result({"owns_application_objects": False})
+        if "audit_events" in query and "SELECT n.nspname" in query:
+            return _Result({"nspname": "public"})
+        if "trigger_count" in query:
+            return _Result({"trigger_count": 3})
+        if "function_count" in query:
+            return _Result({"function_count": 2})
+        if "to_regclass('private.licenseguard_kms_keys')" in query:
             return _Result({"object_name": "private.licenseguard_kms_keys" if self.kms_exists else None})
-        if "to_regclass" in sql:
+        if "to_regclass" in query:
             return _Result({"object_name": "public.test_table"})
-        raise AssertionError(f"Unexpected production runtime SQL: {sql}")
+        raise AssertionError(f"Unexpected production runtime SQL: {query}")
 
 
 @pytest.fixture
