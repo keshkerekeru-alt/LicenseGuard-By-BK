@@ -138,8 +138,27 @@ def validate_production_configuration() -> None:
         problems.append("DATABASE_URL must use PostgreSQL in production")
     if not settings.rate_limit_redis_url.strip():
         problems.append("RATE_LIMIT_REDIS_URL is required in production")
-    if not settings.aws_kms_key_id.strip():
-        problems.append("AWS_KMS_KEY_ID is required in production")
+    if settings.license_signing_kms_key_id.strip():
+        # Self-hosted KMS is an alternative signing backend; validate its
+        # master-key shape here and validate the selected key at /ready.
+        try:
+            import base64
+            master = base64.b64decode(
+                settings.licenseguard_kms_master_key.strip(), validate=True
+            )
+            if len(master) != 32:
+                raise ValueError("wrong key length")
+        except Exception:
+            problems.append(
+                "LICENSEGUARD_KMS_MASTER_KEY must be base64 for exactly 32 random bytes when LICENSE_SIGNING_KMS_KEY_ID is set"
+            )
+    elif settings.aws_kms_key_id.strip():
+        if not settings.aws_region.strip():
+            problems.append("AWS_REGION is required when AWS_KMS_KEY_ID is configured")
+    elif not settings.license_signing_private_key.strip():
+        problems.append(
+            "Configure self-hosted KMS, AWS KMS, or LICENSE_SIGNING_PRIVATE_KEY in production"
+        )
     if not settings.license_verify_keys_json.strip():
         problems.append("LICENSE_VERIFY_KEYS_JSON is required in production")
     if not settings.license_signing_kid.strip():
