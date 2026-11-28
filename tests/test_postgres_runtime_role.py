@@ -21,9 +21,7 @@ def restricted_runtime(monkeypatch):
     schema = "lg_runtime_" + suffix
     role = "lg_runtime_" + suffix
     password = uuid.uuid4().hex + uuid.uuid4().hex
-    runtime_dsn = make_conninfo(
-        base_dsn, user=role, password=password, options=f"-c search_path={schema}"
-    )
+    runtime_dsn = make_conninfo(base_dsn, user=role, password=password)
     kms_key_ids = []
 
     with psycopg.connect(base_dsn, autocommit=True) as admin:
