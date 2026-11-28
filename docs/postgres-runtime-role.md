@@ -2,7 +2,7 @@
 
 ## Status
 
-**Partially implemented on the feature branch; not applied to the production Supabase project.** Production application startup now verifies the existing schema instead of applying DDL, and an explicit owner-run migration command exists. A restricted runtime role is still not ready: the complete table grants/RLS policy set and role-based integration tests are outstanding. Do not switch the production `DATABASE_URL` until those checks pass.
+**Partially implemented on the feature branch; not applied to the production Supabase project.** Production application startup now verifies the existing schema instead of applying DDL, and an explicit owner-run migration command exists. A restricted runtime role is still not ready: a first end-to-end PostgreSQL role test has been added to CI, but its result must pass and the grants/policies must still be validated against every operation. Do not switch the production `DATABASE_URL` until those checks pass.
 
 ## Why the current owner connection is unsafe
 
@@ -67,7 +67,7 @@ RLS must remain enabled on every exposed `public` table. Once the dedicated back
 - For `licenses`, `activations`, `activation_challenges`, `admin_totp_uses`, `admin_credentials`, `audit_outbox`, and `private.licenseguard_kms_keys`, permit the runtime role's required operations with `USING (true)` and `WITH CHECK (true)` as applicable.
 - For `audit_events`, permit only SELECT and INSERT for the runtime role. Keep the existing append-only UPDATE/DELETE triggers as defense in depth.
 - Do not create policies for `anon` or `authenticated`. Revoke their table and schema privileges as well as relying on RLS.
-- Do not add a permissive policy to `schema_migrations`; the runtime role should not access it after migration separation.
+- On `schema_migrations`, add only a `FOR SELECT` policy for the runtime role; keep INSERT, UPDATE, and DELETE unavailable to it.
 - Keep the KMS schema non-exposed and deny access to `PUBLIC`, `anon`, and `authenticated`.
 
 These policies do not replace API-level role checks, admin MFA, or application input validation. They are a database boundary for a trusted service identity, not an end-user tenancy model.
