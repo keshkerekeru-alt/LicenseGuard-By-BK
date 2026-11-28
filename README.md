@@ -41,7 +41,7 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 ## Documentation
 
 - [Architecture and trust boundaries](docs/architecture.md)
-- [Device activation protocol](docs/device-activation.md)
+- [Device activation protocol](docs/device-activation.md)\n- [License lifecycle administration](docs/license-lifecycle.md)
 - [Offline lease behavior and limitations](docs/offline-lease.md)
 - [Signing key management and rotation](docs/signing-key-management.md)
 - [Python SDK usage](docs/python-sdk.md)
