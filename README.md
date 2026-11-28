@@ -20,7 +20,8 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 | Device seats | Concurrent seat-limit enforcement and auditable deactivation |
 | License lifecycle | Search, inspect, suspend, and reactivate licenses with audited state changes |
 | Offline access | Installation-bound offline leases with bounded validity |
-| Administration | Role-scoped API keys, TOTP MFA, and database-backed credential management |\n| Self-hosted KMS | AES-256-GCM key vault, Ed25519 signing keys, and authenticated key lifecycle endpoints |
+| Administration | Role-scoped API keys, TOTP MFA, and database-backed credential management |
+| Self-hosted KMS | AES-256-GCM key vault, Ed25519 signing keys, and authenticated key lifecycle endpoints |
 | Auditability | Append-only audit records and JSONL export procedures |
 | Operations | PostgreSQL, Redis rate limiting, Prometheus metrics, backup and restore guidance |
 | Python integration | Synchronous Python SDK for API and device activation workflows |
@@ -46,7 +47,8 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 - [License lifecycle administration](docs/license-lifecycle.md)
 - [Administrator credential lifecycle](docs/credential-management.md)
 - [Offline lease behavior and limitations](docs/offline-lease.md)
-- [Signing key management and rotation](docs/signing-key-management.md)\n- [Self-hosted KMS](docs/self-hosted-kms.md)
+- [Signing key management and rotation](docs/signing-key-management.md)
+- [Self-hosted KMS](docs/self-hosted-kms.md)
 - [Python SDK usage](docs/python-sdk.md)
 - [PostgreSQL deployment notes](docs/postgresql.md)
 - [Backup, restore, and audit delivery](docs/operations.md)
@@ -111,7 +113,8 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
 - `GET /v1/licenses/{license_id}/devices` — list active and deactivated device bindings without exposing installation public keys (requires `license:manage_devices` role and both administrator headers)
 - `POST /v1/licenses/{license_id}/devices/{installation_id}/deactivate` — deactivate a device and release its seat while retaining a revocation timestamp (requires `license:manage_devices` role and both administrator headers)
-- `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)\n- `GET /v1/admin/kms/keys`, `POST /v1/admin/kms/signing-keys`, `POST /v1/admin/kms/encryption-keys`, `PATCH /v1/admin/kms/keys/{key_id}` — manage KMS keys (requires `admin:manage` and both administrator headers; see [Self-hosted KMS](docs/self-hosted-kms.md))
+- `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)
+- `GET /v1/admin/kms/keys`, `POST /v1/admin/kms/signing-keys`, `POST /v1/admin/kms/encryption-keys`, `PATCH /v1/admin/kms/keys/{key_id}` — manage KMS keys (requires `admin:manage` and both administrator headers; see [Self-hosted KMS](docs/self-hosted-kms.md))
 
 All privileged administrator endpoints require a six-digit TOTP code in `X-Admin-TOTP`. Codes use 30-second steps, accept a one-step clock-skew window, and each accepted time step can be used only once per administrator key. The authenticator app is enrolled using the provisioning URI from `scripts/generate_admin_totp.py`. Keep the TOTP secret separate from the API key. All `/v1/*` API paths are limited per source IP and reject request bodies larger than `MAX_REQUEST_BODY_BYTES` (default 1 MiB) with HTTP `413`. Security headers are applied to responses; API responses include `Cache-Control: no-store`. Enable `HSTS_ENABLED=true` only when HTTPS is enforced by a trusted TLS-terminating proxy. Defaults are 60 requests per 60-second fixed window. A rejected request receives HTTP `429` and a `Retry-After` header. `/health` is excluded.
 
