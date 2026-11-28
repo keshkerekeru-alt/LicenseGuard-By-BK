@@ -30,6 +30,20 @@ The feature branch now has the first code-level separation:
 
 This is an initial separation, not yet a complete versioned migration framework: the existing bootstrap still uses idempotent DDL and records schema versions 1–5. Before adopting a restricted runtime role, split future schema changes into ordered, reviewed migrations and verify every operation using the actual restricted role. The explicit command has not been run against the production Supabase project.
 
+## Controlled Supabase rollout sequence
+
+The production project has not been changed. When an approved rollout is planned, use this order:
+
+1. Take and verify a restorable Supabase backup.
+2. Run `ENVIRONMENT=production python -m app.migrate` with the owner/migration connection to apply the existing schema bootstrap and hardened audit trigger definitions.
+3. In the Supabase Dashboard, create a dedicated login role such as `licenseguard_runtime`. Set LOGIN, NOINHERIT, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, and NOBYPASSRLS. Do not grant it membership in any other role. Store its password only in the approved secret manager.
+4. Run the runtime-role provisioning utility below with the owner/migration connection. It validates the role attributes and applies the least-privilege grants and RLS policies.
+5. Confirm the role passes the PostgreSQL restricted-role integration test against a staging database with the same grants and policies.
+6. Only after staging verification and an approved maintenance/release window, set the Vercel Production `DATABASE_URL` to the dedicated runtime-role connection string. Keep the migration-owner connection separate and never configure it as the web application's runtime secret.
+7. Check `/ready`, database logs, activation, license issuance, audit delivery, and KMS operations before completing the rollout.
+
+Do not switch the production connection string while the live audit triggers remain unhardened or before the restricted role has passed the full test suite. If the role is not provisioned correctly, production readiness will intentionally return HTTP 503 rather than silently using the database owner.
+
 ## Runtime role provisioning utility
 
 The feature branch includes `app.db_role.provision_runtime_role()` and the controlled wrapper `scripts/provision_runtime_role.py`. The utility:
