@@ -510,7 +510,7 @@ def deactivate_device(license_id: str, installation_id: str, now: int, admin_id:
             """INSERT INTO audit_events
                (occurred_at, event_type, license_id, installation_id, outcome, details_json)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (now, "device.deactivated", license_id, license_id, "success", details),
+            (now, "device.deactivated", license_id, installation_id, "success", details),
         )
         connection.commit()
         return True, "deactivated", row["activation_id"]
