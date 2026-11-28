@@ -56,7 +56,9 @@ def test_ciphertext_tampering_is_rejected(memory_vault):
     manager = vault()
     key_id = manager.create_symmetric_key()
     ciphertext = manager.encrypt(key_id, b"payload")
-    prefix, payload = ciphertext.split(".", 1)\n    replacement = "A" if payload[0] != "A" else "B"\n    tampered = prefix + "." + replacement + payload[1:]
+    prefix, payload = ciphertext.split(".", 1)
+    replacement = "A" if payload[0] != "A" else "B"
+    tampered = prefix + "." + replacement + payload[1:]
     with pytest.raises(kms.KmsError):
         manager.decrypt(key_id, tampered)
 
