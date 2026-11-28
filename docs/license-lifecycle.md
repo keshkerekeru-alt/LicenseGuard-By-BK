@@ -2,7 +2,7 @@
 
 LicenseGuard keeps signed license claims immutable. License expiry and entitlements are part of the Ed25519-signed token; changing them requires issuing a newly signed license through a future renewal workflow. The lifecycle operations documented here do not rewrite an existing token.
 
-## Administrator roles
+## Generate a scoped administrator credential\n\nUse the helper to generate a random API key, its SHA-256 digest, a unique TOTP secret, and an authenticator provisioning URI:\n\n```bash\npython scripts/generate_admin_credentials.py --key-id support-reader --role license:read --role audit:read\n```\n\nThe raw API key is displayed once and must be copied into a secret manager for the administrator client. The JSON configuration entry contains only its SHA-256 digest plus the TOTP secret; store that configuration in a secret manager as well. Import the provisioning URI into an authenticator app. Never commit generated output, provisioning URIs, API keys, or TOTP secrets. The helper does not modify the running service or rotate existing credentials automatically.\n\n## Administrator roles
 
 | Role | Permissions |
 | --- | --- |
