@@ -35,3 +35,11 @@ A signing-key rotation must be staged: create the new key, add its public PEM to
 ## Current limitations
 
 This is the first self-hosted KMS implementation. It does not claim HSM-grade isolation, remote attestation, quorum authorization, automated master-key rewrapping, or zero-downtime automatic rotation. Production use requires external master-key backup, restricted database access, host hardening, monitoring, and tested recovery procedures.
+
+
+## Deployment isolation
+
+- Keep `DATABASE_URL` and `LICENSE_SIGNING_PRIVATE_KEY` scoped to the Vercel Production environment only.
+- Preview and Development deployments must use an isolated non-production database and test-only signing material. Never point preview deployments at the production Supabase project.
+- Production rate limiting is fail-closed when Redis is configured: if Redis becomes unavailable, API requests under `/v1/` receive HTTP 503 rather than silently falling back to per-instance counters.
+- Before enabling production, verify the production and preview environment-variable scopes separately and run the complete CI suite against isolated test databases.
