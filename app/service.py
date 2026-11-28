@@ -3,7 +3,26 @@ import uuid
 
 from . import db
 from .config import settings
-from .crypto import (load_private_key, load_public_key, sign_claims, verify_token, LicenseTokenError, sign_offline_lease, installation_key_fingerprint)
+from .crypto import (
+    load_signer, load_verification_keys, sign_claims, verify_token,
+    LicenseTokenError, sign_offline_lease, installation_key_fingerprint,
+)
+
+
+def _signer():
+    return load_signer(
+        settings.license_signing_private_key,
+        settings.aws_kms_key_id,
+        settings.aws_region,
+    )
+
+
+def _verification_keys():
+    return load_verification_keys(
+        settings.license_verify_public_key,
+        settings.license_verify_keys_json,
+        settings.license_signing_kid,
+    )
 
 
 def issue_license(data) -> tuple[str, str, int]:
@@ -24,7 +43,8 @@ def issue_license(data) -> tuple[str, str, int]:
         "max_devices": data.max_devices,
         "schema_version": 1,
     }
-    token = sign_claims(claims, load_private_key(settings.license_signing_private_key))
+    signer = _signer()
+    token = sign_claims(claims, signer, settings.license_signing_kid)
     try:
         db.store_license(token_id, data.product_id, data.subject, now, expires_at, data.max_devices)
     except Exception as exc:
@@ -34,7 +54,7 @@ def issue_license(data) -> tuple[str, str, int]:
 
 def verify_license(token: str, expected_product_id: str | None = None) -> tuple[bool, str, dict | None]:
     try:
-        claims = verify_token(token, load_public_key(settings.license_verify_public_key))
+        claims = verify_token(token, _verification_keys())
         now = int(time.time())
         required = {"iss", "aud", "sub", "jti", "iat", "nbf", "exp", "product_id", "features", "max_devices", "schema_version"}
         if not isinstance(claims, dict) or not required.issubset(claims):
@@ -105,6 +125,6 @@ def issue_offline_lease(token: str, installation_id: str, lease_seconds: int):
         "schema_version": 1,
     }
     lease = sign_offline_lease(
-        lease_claims, load_private_key(settings.license_signing_private_key)
+        lease_claims, _signer(), settings.license_signing_kid
     )
     return lease, lease_id, expires_at
