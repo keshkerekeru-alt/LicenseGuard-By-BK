@@ -41,5 +41,5 @@ This is the first self-hosted KMS implementation. It does not claim HSM-grade is
 
 - Keep `DATABASE_URL` and `LICENSE_SIGNING_PRIVATE_KEY` scoped to the Vercel Production environment only.
 - Preview and Development deployments must use an isolated non-production database and test-only signing material. Never point preview deployments at the production Supabase project.
-- Production rate limiting is fail-closed when Redis is configured: if Redis becomes unavailable, API requests under `/v1/` receive HTTP 503 rather than silently falling back to per-instance counters.
+- Production startup requires Redis. If Redis is missing or becomes unavailable, API requests under `/v1/` fail closed with HTTP 503 rather than falling back to per-instance counters.
 - Before enabling production, verify the production and preview environment-variable scopes separately and run the complete CI suite against isolated test databases.
