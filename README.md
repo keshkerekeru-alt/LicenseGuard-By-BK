@@ -17,7 +17,8 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 | --- | --- |
 | Signed licenses | Ed25519-signed claims with key IDs and verification key rotation |
 | Device activation | Challenge-response proof using an installation Ed25519 key pair |
-| Device seats | Concurrent seat-limit enforcement and auditable deactivation |\n| License lifecycle | Search, inspect, suspend, and reactivate licenses with audited state changes |
+| Device seats | Concurrent seat-limit enforcement and auditable deactivation |
+| License lifecycle | Search, inspect, suspend, and reactivate licenses with audited state changes |
 | Offline access | Installation-bound offline leases with bounded validity |
 | Administration | Role-scoped API keys and TOTP MFA for privileged operations |
 | Auditability | Append-only audit records and JSONL export procedures |
@@ -41,7 +42,8 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 ## Documentation
 
 - [Architecture and trust boundaries](docs/architecture.md)
-- [Device activation protocol](docs/device-activation.md)\n- [License lifecycle administration](docs/license-lifecycle.md) (including scoped administrator credential setup)
+- [Device activation protocol](docs/device-activation.md)
+- [License lifecycle administration](docs/license-lifecycle.md) (including scoped administrator credential setup)
 - [Offline lease behavior and limitations](docs/offline-lease.md)
 - [Signing key management and rotation](docs/signing-key-management.md)
 - [Python SDK usage](docs/python-sdk.md)
@@ -95,8 +97,12 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
 - `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
 - `POST /v1/licenses/offline-lease` — issue a 5-minute to 7-day Ed25519-signed offline lease for an activated installation
-- `GET /v1/licenses` — search and cursor-paginate license records (requires `license:read` role and administrator headers)\n- `GET /v1/licenses/{license_id}` — inspect a license and its current lifecycle status (requires `license:read` role and administrator headers)\n- `POST /v1/licenses/{license_id}/suspend` — temporarily suspend a license (requires `license:suspend` role and administrator headers; optional `reason` query parameter)\n- `POST /v1/licenses/{license_id}/reactivate` — reactivate a suspended license (requires `license:suspend` role and administrator headers)\n- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
-- `GET /v1/licenses` — search and paginate license records (requires `license:read` role and administrator headers)\n- `GET /v1/licenses/{license_id}` — inspect one license record and lifecycle status (requires `license:read` role and administrator headers)\n- `POST /v1/licenses/{license_id}/suspend` — temporarily suspend a license (requires `license:suspend` role and administrator headers)\n- `POST /v1/licenses/{license_id}/reactivate` — reactivate a suspended license (requires `license:suspend` role and administrator headers)\n- `GET /v1/licenses/{license_id}/devices` — list active and deactivated device bindings without exposing installation public keys (requires `license:manage_devices` role and both administrator headers)
+- `GET /v1/licenses` — search and cursor-paginate license records (requires `license:read` role and administrator headers)
+- `GET /v1/licenses/{license_id}` — inspect a license and its current lifecycle status (requires `license:read` role and administrator headers)
+- `POST /v1/licenses/{license_id}/suspend` — temporarily suspend a license (requires `license:suspend` role and administrator headers; optional `reason` query parameter)
+- `POST /v1/licenses/{license_id}/reactivate` — reactivate a suspended license (requires `license:suspend` role and administrator headers)
+- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
+- `GET /v1/licenses/{license_id}/devices` — list active and deactivated device bindings without exposing installation public keys (requires `license:manage_devices` role and both administrator headers)
 - `POST /v1/licenses/{license_id}/devices/{installation_id}/deactivate` — deactivate a device and release its seat while retaining a revocation timestamp (requires `license:manage_devices` role and both administrator headers)
 - `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)
 
@@ -135,7 +141,7 @@ See [backup, restore, and audit export procedures](docs/operations.md) for verif
 
 ## Python SDK
 
-A small synchronous Python client for license verification, issue/revoke operations, offline leases and Ed25519 device activation is available in [`sdk/python`](sdk/python) with usage notes in [docs/python-sdk.md](docs/python-sdk.md).
+A synchronous Python client SDK is provided separately from the API server package. Install it from the repository root with `pip install ./sdk/python`; see [docs/python-sdk.md](docs/python-sdk.md) for verification, activation, license administration, and device-management examples.
 
 ## Monitoring and metrics
 
@@ -153,10 +159,10 @@ Implemented capabilities include signed license issuance and verification, TOTP-
 
 Remaining engineering milestones:
 
-1. Add administrator account lifecycle and credential rotation workflows, including managed KMS key rotation automation.
+1. Add individual administrator enrollment, credential rotation, revocation, and recovery workflows. The current generator creates scoped credentials but does not manage their lifecycle.
 2. Add reliable external audit delivery to object storage or SIEM with retry, delivery status, and integrity checks.
-3. Add SDKs for additional client platforms and end-to-end integration tests against real PostgreSQL, Redis, and AWS KMS test resources.
+3. Add repeatable end-to-end integration tests against real AWS KMS test resources; the current CI validates SQLite, PostgreSQL, and Redis, while KMS signing remains untested against a live AWS account.
 4. Add a production deployment reference with TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
-5. Add stronger client-side hardening guidance while documenting that client-side controls cannot provide unbreakable DRM.
+5. Evaluate additional SDKs (.NET, Java, and JavaScript/TypeScript) based on demand.
 
 Only use this software to protect software and systems you own or are authorized to administer.
