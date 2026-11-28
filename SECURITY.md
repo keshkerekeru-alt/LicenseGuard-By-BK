@@ -9,7 +9,7 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 1. Never embed the Ed25519 private key in a client binary, mobile app, desktop package, repository, or log.
 2. Use a KMS/HSM or managed secret store for production signing.
 3. Require HTTPS and strong authentication for every administrative operation.
-4. Keep verification keys public; rotate keys using explicit key IDs in a future token version.
+4. Keep verification keys public; use the signed token `kid` header and overlapping verification keyrings during rotation.
 5. Apply rate limits, request-size limits, monitoring, and audit logging at the deployment boundary.
 6. Treat device fingerprints as risk signals, not cryptographic identity. Prefer per-installation key pairs protected by the operating system keystore.
 7. Offline clients cannot learn about a new revocation until reconnecting; enforce a short offline lease where this matters.
@@ -17,7 +17,8 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 
 ## Current MVP controls
 
-- Ed25519 token signing and signature verification.
+- Ed25519 token signing and signature verification with key IDs; legacy tokens without `kid` remain supported.
+- Optional AWS KMS Ed25519 signing adapter; local PEM signing remains available for development.
 - Persistent SQLite license records.
 - Transactional device-seat allocation within a single SQLite database.
 - Server-side revocation state checked during online verification and activation.
@@ -32,7 +33,7 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Administrator RBAC is currently role-scoped API keys, not individual user accounts or managed sessions. TOTP shared secrets are configured through environment variables; protect them in a secret manager, keep them separate from API keys, and provision recovery procedures.
 - Without `RATE_LIMIT_REDIS_URL`, rate limiting is process-local and resets on restart. With Redis configured, counters are shared across instances. If Redis becomes unavailable, each process falls back to its own bounded in-memory counters, so global enforcement is temporarily weakened. The limiter ignores forwarded IP headers by design; only trust client IP headers behind a proxy that strips and rewrites them.
 - Audit events are stored in the same SQLite database and are not tamper-proof against database-owner access; export them to separately controlled storage.
-- No individual administrator accounts/session management, built-in KMS/HSM integration, key rotation, or authenticated device deactivation/recovery. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
+- No individual administrator accounts/session management, automatic scheduled KMS key creation/rotation, or authenticated device deactivation/recovery. KMS provisioning, IAM policy, and key retirement remain operator responsibilities. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
 - Verification relies on server-side clock for online API checks; offline clients need a separately designed lease and clock-rollback strategy.
 - Automated tests run through GitHub Actions; a successful CI run is required for each release.
 
