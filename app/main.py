@@ -16,18 +16,21 @@ from .schemas import (
     IssueLicenseResponse,
     VerifyLicenseRequest,
     VerifyLicenseResponse,
-    AuditEventsResponse,\n    OfflineLeaseRequest,\n    OfflineLeaseResponse,
+    AuditEventsResponse,
+    OfflineLeaseRequest,\n    OfflineLeaseResponse,
 )
 from .service import issue_license, verify_license, issue_offline_lease
 from .rate_limit import InMemoryRateLimitMiddleware
 from .admin_auth import authenticate_admin
 
-app = FastAPI(title=settings.app_name, version="0.7.0", description="Ed25519-backed software license service")
+app = FastAPI(title=settings.app_name, version="0.8.0", description="Ed25519-backed software license service")
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     requests=settings.rate_limit_requests,
     window_seconds=settings.rate_limit_window_seconds,
     max_clients=settings.rate_limit_max_clients,
+    redis_url=settings.rate_limit_redis_url,
+    redis_key_prefix=settings.rate_limit_redis_key_prefix,
 )
 
 
