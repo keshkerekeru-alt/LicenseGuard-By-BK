@@ -28,29 +28,30 @@ def test_admin_credential_api_create_list_update_and_revoke(monkeypatch, tmp_pat
     monkeypatch.setattr(admin_auth.settings, "admin_credential_encryption_key", encryption_key)
     monkeypatch.setattr(admin_auth.settings, "database_path", str(tmp_path / "admin-api.sqlite3"))
     monkeypatch.setattr(admin_auth.settings, "database_url", "")
-    monkeypatch.setattr(admin_auth.time, "time", lambda: TEST_TIME)
+    clock = [TEST_TIME]
+    monkeypatch.setattr(admin_auth.time, "time", lambda: clock[0])
     db._initialized_targets.clear()
 
     client = TestClient(app)
-    headers = {
-        "X-Admin-Api-Key": BOOTSTRAP_KEY,
-        "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP),
-    }
+    def headers():
+        return {
+            "X-Admin-Api-Key": BOOTSTRAP_KEY,
+            "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP),
+        }
     created = client.post(
         "/v1/admin/credentials",
-        headers=headers,
+        headers=headers(),
         json={"key_id": "operator-one", "roles": ["license:read"]},
     )
+    clock[0] += 30
     assert created.status_code == 200
     secrets_once = created.json()
     assert secrets_once["api_key"]
     assert secrets_once["totp_secret"]
     assert secrets_once["provisioning_uri"].startswith("otpauth://")
 
-    listed = client.get("/v1/admin/credentials", headers={
-        "X-Admin-Api-Key": BOOTSTRAP_KEY,
-        "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP),
-    })
+    listed = client.get("/v1/admin/credentials", headers=headers())
+    clock[0] += 30
     assert listed.status_code == 200
     record = next(item for item in listed.json()["credentials"] if item["key_id"] == "operator-one")
     assert record["roles"] == ["license:read"]
@@ -59,19 +60,14 @@ def test_admin_credential_api_create_list_update_and_revoke(monkeypatch, tmp_pat
 
     updated = client.patch(
         "/v1/admin/credentials/operator-one",
-        headers={
-            "X-Admin-Api-Key": BOOTSTRAP_KEY,
-            "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP),
-        },
+        headers=headers(),
         json={"roles": ["audit:read"]},
     )
     assert updated.status_code == 200
+    clock[0] += 30
 
     revoked = client.delete(
         "/v1/admin/credentials/operator-one",
-        headers={
-            "X-Admin-Api-Key": BOOTSTRAP_KEY,
-            "X-Admin-TOTP": _totp(BOOTSTRAP_TOTP),
-        },
+        headers=headers(),
     )
     assert revoked.status_code == 200
