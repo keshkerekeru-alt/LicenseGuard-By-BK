@@ -442,6 +442,109 @@ def deactivate_device(
         raise HTTPException(status_code=503, detail="Device deactivation unavailable") from exc
 
 
+
+@app.post("/v1/admin/credentials")
+def create_admin_credential(
+    request: AdminCredentialCreateRequest,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    if not ADMIN_KEY_ID_PATTERN.fullmatch(request.key_id):
+        raise HTTPException(status_code=422, detail="Invalid administrator key ID")
+    roles = _validate_admin_roles(request.roles)
+    encryption_key = settings.admin_credential_encryption_key.strip()
+    if not encryption_key:
+        raise HTTPException(status_code=503, detail="Administrator credential encryption is not configured")
+    try:
+        from cryptography.fernet import Fernet
+        cipher = Fernet(encryption_key.encode("ascii"))
+        api_key = secrets.token_urlsafe(48)
+        totp_secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+        encrypted_totp = cipher.encrypt(totp_secret.encode("ascii")).decode("ascii")
+        import hashlib
+        digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        db.create_admin_credential(
+            request.key_id, digest, roles, encrypted_totp, int(time.time()), principal.key_id
+        )
+        uri = (
+            "otpauth://totp/LicenseGuard:" + request.key_id
+            + "?secret=" + totp_secret + "&issuer=LicenseGuard&algorithm=SHA1&digits=6&period=30"
+        )
+        return {
+            "key_id": request.key_id,
+            "api_key": api_key,
+            "totp_secret": totp_secret,
+            "provisioning_uri": uri,
+            "roles": roles,
+            "warning": "Save these secrets now. The API key and TOTP seed are shown only once.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Administrator credential creation unavailable") from exc
+
+
+@app.get("/v1/admin/credentials")
+def list_admin_credentials(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    try:
+        return {"credentials": db.list_admin_credentials()}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Administrator credential list unavailable") from exc
+
+
+@app.patch("/v1/admin/credentials/{key_id}")
+def change_admin_credential_roles(
+    key_id: str,
+    request: AdminCredentialRolesRequest,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    roles = _validate_admin_roles(request.roles)
+    try:
+        success, reason = db.update_admin_credential_roles(
+            key_id, roles, int(time.time()), principal.key_id
+        )
+        if reason == "not_found":
+            raise HTTPException(status_code=404, detail="Administrator credential not found")
+        if reason == "revoked":
+            raise HTTPException(status_code=409, detail="Revoked credential cannot be modified")
+        if reason == "last_admin":
+            raise HTTPException(status_code=409, detail="Cannot remove the final active administrator")
+        return {"updated": success, "key_id": key_id, "roles": roles}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Administrator credential update unavailable") from exc
+
+
+@app.delete("/v1/admin/credentials/{key_id}")
+def revoke_admin_credential(
+    key_id: str,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    try:
+        success, reason = db.revoke_admin_credential(key_id, int(time.time()), principal.key_id)
+        if reason == "not_found":
+            raise HTTPException(status_code=404, detail="Administrator credential not found")
+        if reason == "already_revoked":
+            raise HTTPException(status_code=409, detail="Administrator credential is already revoked")
+        if reason == "last_admin":
+            raise HTTPException(status_code=409, detail="Cannot revoke the final active administrator")
+        return {"revoked": success, "key_id": key_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Administrator credential revocation unavailable") from exc
+
+
 @app.get("/v1/admin/audit-events", response_model=AuditEventsResponse)
 def audit_events(limit: int = 100, before_event_id: int | None = None,
     x_admin_api_key: str = Header(default=""), x_admin_totp: str = Header(default="")):
