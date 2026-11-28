@@ -60,7 +60,6 @@ def restricted_runtime(monkeypatch):
             "dsn": runtime_dsn,
             "schema": schema,
             "role": role,
-            "policy": policy,
             "kms_key_ids": kms_key_ids,
         }
     finally:
