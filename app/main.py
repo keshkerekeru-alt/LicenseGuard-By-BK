@@ -480,6 +480,8 @@ def _kms_manager():
         return LicenseGuardKMS(settings.licenseguard_kms_master_key)
     except KmsError as exc:
         raise HTTPException(status_code=503, detail="kms_unavailable") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_storage_unavailable") from exc
 
 
 @app.get("/v1/admin/kms/keys")
@@ -488,7 +490,12 @@ def list_kms_keys(
     x_admin_totp: str = Header(default=""),
 ):
     authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
-    return {"keys": _kms_manager().list_keys()}
+    try:
+        return {"keys": _kms_manager().list_keys()}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_key_list_unavailable") from exc
 
 
 @app.post("/v1/admin/kms/signing-keys")
@@ -497,18 +504,23 @@ def create_kms_signing_key(
     x_admin_totp: str = Header(default=""),
 ):
     principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
-    manager = _kms_manager()
-    key_id, public_key_pem = manager.create_signing_key()
-    db.record_audit_event(
-        "kms.signing_key.created", "success", int(time.time()),
-        details={"key_id": key_id, "admin_id": principal.key_id},
-    )
-    return {
-        "key_id": key_id,
-        "public_key_pem": public_key_pem,
-        "status": "active",
-        "next_step": "Add this public key to LICENSE_VERIFY_KEYS_JSON and set LICENSE_SIGNING_KMS_KEY_ID before activating it.",
-    }
+    try:
+        manager = _kms_manager()
+        key_id, public_key_pem = manager.create_signing_key()
+        db.record_audit_event(
+            "kms.signing_key.created", "success", int(time.time()),
+            details={"key_id": key_id, "admin_id": principal.key_id},
+        )
+        return {
+            "key_id": key_id,
+            "public_key_pem": public_key_pem,
+            "status": "active",
+            "next_step": "Add this public key to LICENSE_VERIFY_KEYS_JSON and set LICENSE_SIGNING_KMS_KEY_ID before activating it.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_signing_key_creation_unavailable") from exc
 
 
 @app.post("/v1/admin/kms/encryption-keys")
@@ -517,13 +529,18 @@ def create_kms_encryption_key(
     x_admin_totp: str = Header(default=""),
 ):
     principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
-    manager = _kms_manager()
-    key_id = manager.create_symmetric_key()
-    db.record_audit_event(
-        "kms.encryption_key.created", "success", int(time.time()),
-        details={"key_id": key_id, "admin_id": principal.key_id},
-    )
-    return {"key_id": key_id, "key_type": "AES-256-GCM", "status": "active"}
+    try:
+        manager = _kms_manager()
+        key_id = manager.create_symmetric_key()
+        db.record_audit_event(
+            "kms.encryption_key.created", "success", int(time.time()),
+            details={"key_id": key_id, "admin_id": principal.key_id},
+        )
+        return {"key_id": key_id, "key_type": "AES-256-GCM", "status": "active"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_encryption_key_creation_unavailable") from exc
 
 
 @app.patch("/v1/admin/kms/keys/{key_id}")
@@ -544,21 +561,28 @@ def change_kms_key_status(
             status_code=409,
             detail="Switch LICENSE_SIGNING_KMS_KEY_ID to another verified key before retiring the active signer",
         )
-    manager = _kms_manager()
     try:
-        updated = manager.set_key_status(key_id, request.status)
-    except Exception as exc:
-        from .kms import KmsError
-        if isinstance(exc, KmsError):
-            raise HTTPException(status_code=409, detail="kms_key_transition_not_permitted") from exc
+        manager = _kms_manager()
+        try:
+            updated = manager.set_key_status(key_id, request.status)
+        except Exception as exc:
+            from .kms import KmsError
+            if isinstance(exc, KmsError):
+                raise HTTPException(status_code=409, detail="kms_key_transition_not_permitted") from exc
+            raise
+        if not updated:
+            if db.kms_get_key(key_id) is None:
+                raise HTTPException(status_code=404, detail="KMS key not found")
+            raise HTTPException(status_code=409, detail="KMS key changed concurrently; reload and retry")
+        db.record_audit_event(
+            "kms.key.status_changed", "success", int(time.time()),
+            details={"key_id": key_id, "status": request.status, "admin_id": principal.key_id},
+        )
+        return {"key_id": key_id, "status": request.status}
+    except HTTPException:
         raise
-    if not updated:
-        raise HTTPException(status_code=404, detail="KMS key not found")
-    db.record_audit_event(
-        "kms.key.status_changed", "success", int(time.time()),
-        details={"key_id": key_id, "status": request.status, "admin_id": principal.key_id},
-    )
-    return {"key_id": key_id, "status": request.status}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_key_status_update_unavailable") from exc
 
 
 @app.post("/v1/admin/credentials")
