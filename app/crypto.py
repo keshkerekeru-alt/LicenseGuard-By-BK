@@ -104,7 +104,8 @@ def verify_installation_proof(public_key_b64: str, signature_b64: str, message: 
 
 def validate_offline_lease(
     token: str, installation_id: str, installation_public_key_b64: str,
-    verification_public_key: Ed25519PublicKey, now: int | None = None,
+    verification_public_key: Ed25519PublicKey, expected_issuer: str,
+    expected_audience: str, now: int | None = None,
 ) -> tuple[bool, str, dict | None]:
     """Client-side validation; compare the public key derived from locally-held private key."""
     import hashlib
@@ -121,8 +122,8 @@ def validate_offline_lease(
         current = int(time.time()) if now is None else now
         if claims["schema_version"] != 1:
             return False, "unsupported_schema_version", None
-        if not isinstance(claims["iss"], str) or not claims["iss"] or not isinstance(claims["aud"], str) or not claims["aud"]:
-            return False, "invalid_issuer_or_audience", None
+        if claims["iss"] != expected_issuer or claims["aud"] != expected_audience:
+            return False, "issuer_or_audience_mismatch", None
         if not all(isinstance(claims[k], str) and claims[k] for k in ("jti", "license_jti", "installation_id", "product_id", "device_key_sha256")):
             return False, "invalid_identity_claims", None
         if any(type(claims[k]) is not int for k in ("iat", "nbf", "exp")):
