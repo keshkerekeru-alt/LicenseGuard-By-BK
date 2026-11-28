@@ -147,6 +147,19 @@ def restricted_runtime(monkeypatch):
                 )
             )
             admin.execute(
+                sql.SQL("REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM {}").format(
+                    sql.Identifier(role)
+                )
+            )
+            admin.execute(
+                sql.SQL("REVOKE ALL ON SCHEMA private FROM {}").format(sql.Identifier(role))
+            )
+            admin.execute(
+                sql.SQL("REVOKE ALL ON DATABASE {} FROM {}").format(
+                    sql.Identifier(admin.info.dbname), sql.Identifier(role)
+                )
+            )
+            admin.execute(
                 sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema))
             )
             admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
