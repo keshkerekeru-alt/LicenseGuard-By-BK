@@ -82,6 +82,10 @@ Set `ENVIRONMENT=production` to enable fail-closed startup validation. Productio
 
 See [backup, restore, and audit export procedures](docs/operations.md) for verified PostgreSQL backups, guarded restores, and chronological audit JSONL exports.
 
+## Monitoring and metrics
+
+See [monitoring and metrics](docs/monitoring.md) for the optional authenticated Prometheus endpoint and alerting guidance.
+
 ## Development
 
 ```bash
