@@ -6,6 +6,8 @@ This project is under active development. Until the first versioned release is p
 
 ## Unreleased
 
+- Added a one-time scoped administrator credential generator for API keys, SHA-256 digests, and TOTP enrollment.
+
 - Ed25519-signed license issuance and verification with key IDs and verification keyring support.
 - TOTP-protected, role-scoped administrator operations.
 - Challenge-response device activation, device seat management, and auditable deactivation.
