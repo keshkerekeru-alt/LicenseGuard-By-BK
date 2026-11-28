@@ -1,0 +1,62 @@
+import os
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from psycopg.conninfo import make_conninfo
+
+from app import db
+from app.config import settings
+
+
+@pytest.fixture
+def postgres_database(monkeypatch):
+    base_dsn = os.getenv("TEST_DATABASE_URL")
+    if not base_dsn:
+        pytest.skip("TEST_DATABASE_URL is not configured")
+
+    schema = "lg_test_" + uuid.uuid4().hex
+    with psycopg.connect(base_dsn, autocommit=True) as admin:
+        admin.execute(f'CREATE SCHEMA "{schema}"')
+
+    isolated_dsn = make_conninfo(base_dsn, options=f"-c search_path={schema}")
+    monkeypatch.setattr(settings, "database_url", isolated_dsn)
+    db.initialize_database()
+    try:
+        yield
+    finally:
+        with psycopg.connect(base_dsn, autocommit=True) as admin:
+            admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+def test_postgres_concurrent_activations_respect_device_limit(postgres_database):
+    db.store_license("pg-seat-license", "product", "customer", 100, 10_000, 1)
+    barrier = Barrier(2)
+
+    def activate(installation_id):
+        barrier.wait(timeout=5)
+        return db.activate_device("pg-seat-license", installation_id, 200)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(activate, ["pg-installation-a", "pg-installation-b"]))
+
+    assert sum(1 for ok, _, _ in results if ok) == 1
+    assert sum(1 for ok, reason, _ in results if reason == "device_limit_reached") == 1
+
+
+def test_postgres_totp_replay_and_append_only_audit(postgres_database):
+    assert db.consume_admin_totp_counter("admin-1", 123456)
+    assert not db.consume_admin_totp_counter("admin-1", 123456)
+    assert db.consume_admin_totp_counter("admin-1", 123457)
+
+    db.record_audit_event("test.event", "success", 300, license_id="pg-license")
+    events = db.list_audit_events(limit=10)
+    assert events[0]["event_type"] == "test.event"
+
+    with db._connection() as connection:
+        with pytest.raises(psycopg.errors.RaiseException):
+            connection.execute("UPDATE audit_events SET outcome = 'tampered'")
