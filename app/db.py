@@ -284,8 +284,10 @@ def _initialize_postgres(connection):
            SET search_path = ''
            AS $body$
            BEGIN
-               INSERT INTO public.audit_outbox(event_id, next_attempt_at)
-               VALUES (NEW.event_id, NEW.occurred_at);
+               EXECUTE format(
+                   'INSERT INTO %I.audit_outbox(event_id, next_attempt_at) VALUES ($1, $2)',
+                   TG_TABLE_SCHEMA
+               ) USING NEW.event_id, NEW.occurred_at;
                RETURN NEW;
            END;
            $body$""",
