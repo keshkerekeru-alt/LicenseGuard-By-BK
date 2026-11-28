@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -276,8 +277,6 @@ def record_audit_event(event_type: str, outcome: str, now: int,
                        installation_id: str | None = None,
                        details: dict | None = None):
     """Append a minimal, secret-free audit event."""
-    import json
-
     initialize_database()
     safe_details = details or {}
     encoded = json.dumps(safe_details, sort_keys=True, separators=(",", ":"))
