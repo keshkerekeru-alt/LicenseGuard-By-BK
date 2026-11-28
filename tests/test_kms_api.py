@@ -68,6 +68,7 @@ def test_kms_admin_endpoints_list_and_create_keys(monkeypatch):
 def test_kms_status_endpoint_validates_transitions(monkeypatch):
     manager = FakeKmsManager()
     client = _client(monkeypatch, manager)
+    monkeypatch.setattr(main.db, "kms_get_key", lambda key_id: None)
     headers = {"X-Admin-API-Key": "test-key", "X-Admin-TOTP": "123456"}
 
     retired = client.patch(
