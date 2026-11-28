@@ -230,9 +230,15 @@ def activate_device(license_id: str, installation_id: str, now: int):
             "SELECT max_devices, revoked_at, expires_at FROM licenses WHERE license_id = ?",
             (license_id,),
         ).fetchone()
-        if license_row is None or license_row["revoked_at"] is not None or license_row["expires_at"] <= now:
+        if license_row is None:
             connection.rollback()
-            return False, "license_not_available", None
+            return False, "license_not_found", None
+        if license_row["revoked_at"] is not None:
+            connection.rollback()
+            return False, "revoked", None
+        if license_row["expires_at"] <= now:
+            connection.rollback()
+            return False, "expired", None
         existing = connection.execute(
             "SELECT activation_id FROM activations WHERE license_id = ? AND installation_id = ?",
             (license_id, installation_id),
