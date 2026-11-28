@@ -60,6 +60,7 @@ app.add_middleware(
     max_clients=settings.rate_limit_max_clients,
     redis_url=settings.rate_limit_redis_url,
     redis_key_prefix=settings.rate_limit_redis_key_prefix,
+    fail_closed=settings.environment.strip().lower() in {"production", "prod"},
 )
 app.add_middleware(MetricsMiddleware)
 
