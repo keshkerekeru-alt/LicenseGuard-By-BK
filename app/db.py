@@ -1,10 +1,49 @@
 import json
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
 from .config import settings
+
+_initialized_targets = set()
+_initialize_lock = threading.Lock()
+
+
+class _ConnectionAdapter:
+    """Small DB-API adapter keeping qmark SQL compatible across SQLite and psycopg 3."""
+
+    def __init__(self, raw, backend: str):
+        self.raw = raw
+        self.backend = backend
+
+    def execute(self, sql, params=()):
+        if self.backend == "postgres":
+            sql = sql.replace("?", "%s")
+        return self.raw.execute(sql, params)
+
+    def executescript(self, sql):
+        if self.backend != "sqlite":
+            raise RuntimeError("executescript is only supported by the SQLite adapter")
+        return self.raw.executescript(sql)
+
+    def commit(self):
+        self.raw.commit()
+
+    def rollback(self):
+        self.raw.rollback()
+
+    def close(self):
+        self.raw.close()
+
+
+def _backend() -> str:
+    return "postgres" if settings.database_url.strip() else "sqlite"
+
+
+def _target_key() -> str:
+    return settings.database_url.strip() or str(Path(settings.database_path).resolve())
 
 
 @contextmanager
@@ -17,75 +56,197 @@ def _connection():
 
 
 def _connect():
+    if _backend() == "postgres":
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError(
+                "PostgreSQL support requires psycopg; install the project dependencies"
+            ) from exc
+        raw = psycopg.connect(
+            settings.database_url.strip(),
+            autocommit=True,
+            row_factory=dict_row,
+            connect_timeout=10,
+        )
+        return _ConnectionAdapter(raw, "postgres")
+
     path = Path(settings.database_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(path), timeout=10, isolation_level=None)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
-    return connection
+    raw = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    raw.row_factory = sqlite3.Row
+    raw.execute("PRAGMA foreign_keys = ON")
+    raw.execute("PRAGMA journal_mode = WAL")
+    return _ConnectionAdapter(raw, "sqlite")
+
+
+def _initialize_sqlite(connection):
+    connection.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS licenses (
+            license_id TEXT PRIMARY KEY,
+            product_id TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            issued_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            max_devices INTEGER NOT NULL CHECK (max_devices > 0),
+            revoked_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS activations (
+            activation_id TEXT PRIMARY KEY,
+            license_id TEXT NOT NULL REFERENCES licenses(license_id),
+            installation_id TEXT NOT NULL,
+            public_key TEXT,
+            activated_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL,
+            UNIQUE (license_id, installation_id)
+        );
+        CREATE TABLE IF NOT EXISTS activation_challenges (
+            challenge_id TEXT PRIMARY KEY,
+            license_id TEXT NOT NULL REFERENCES licenses(license_id),
+            installation_id TEXT NOT NULL,
+            nonce TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            consumed_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_activations_license
+            ON activations(license_id);
+        CREATE INDEX IF NOT EXISTS idx_challenges_expiry
+            ON activation_challenges(expires_at);
+        CREATE TABLE IF NOT EXISTS admin_totp_uses (
+            admin_id TEXT PRIMARY KEY,
+            last_counter INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            occurred_at INTEGER NOT NULL,
+            event_type TEXT NOT NULL,
+            license_id TEXT,
+            installation_id TEXT,
+            outcome TEXT NOT NULL,
+            details_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_events_time
+            ON audit_events(occurred_at DESC, event_id DESC);
+        CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+            BEFORE UPDATE ON audit_events
+            BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
+        CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
+            BEFORE DELETE ON audit_events
+            BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
+        """
+    )
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(activations)")}
+    if "public_key" not in columns:
+        connection.execute("ALTER TABLE activations ADD COLUMN public_key TEXT")
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
+        (1,),
+    )
+
+
+def _initialize_postgres(connection):
+    statements = [
+        """CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS licenses (
+            license_id TEXT PRIMARY KEY, product_id TEXT NOT NULL, subject TEXT NOT NULL,
+            issued_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+            max_devices INTEGER NOT NULL CHECK (max_devices > 0), revoked_at BIGINT
+        )""",
+        """CREATE TABLE IF NOT EXISTS activations (
+            activation_id TEXT PRIMARY KEY,
+            license_id TEXT NOT NULL REFERENCES licenses(license_id),
+            installation_id TEXT NOT NULL, public_key TEXT,
+            activated_at BIGINT NOT NULL, last_seen_at BIGINT NOT NULL,
+            UNIQUE (license_id, installation_id)
+        )""",
+        """CREATE TABLE IF NOT EXISTS activation_challenges (
+            challenge_id TEXT PRIMARY KEY,
+            license_id TEXT NOT NULL REFERENCES licenses(license_id),
+            installation_id TEXT NOT NULL, nonce TEXT NOT NULL,
+            expires_at BIGINT NOT NULL, consumed_at BIGINT
+        )""",
+        """CREATE TABLE IF NOT EXISTS admin_totp_uses (
+            admin_id TEXT PRIMARY KEY, last_counter BIGINT NOT NULL
+        )""",
+        """CREATE TABLE IF NOT EXISTS audit_events (
+            event_id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            occurred_at BIGINT NOT NULL, event_type TEXT NOT NULL,
+            license_id TEXT, installation_id TEXT, outcome TEXT NOT NULL,
+            details_json TEXT NOT NULL DEFAULT '{}'
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_activations_license ON activations(license_id)",
+        "CREATE INDEX IF NOT EXISTS idx_challenges_expiry ON activation_challenges(expires_at)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_events_time ON audit_events(occurred_at DESC, event_id DESC)",
+        "ALTER TABLE activations ADD COLUMN IF NOT EXISTS public_key TEXT",
+        """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
+           RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+               RAISE EXCEPTION 'audit_events are append-only';
+           END;
+           $$""",
+        """DO $$
+           BEGIN
+             IF NOT EXISTS (
+               SELECT 1 FROM pg_trigger
+               WHERE tgname = 'audit_events_no_update'
+                 AND tgrelid = 'audit_events'::regclass
+             ) THEN
+               CREATE TRIGGER audit_events_no_update
+               BEFORE UPDATE ON audit_events
+               FOR EACH ROW EXECUTE FUNCTION licenseguard_reject_audit_mutation();
+             END IF;
+             IF NOT EXISTS (
+               SELECT 1 FROM pg_trigger
+               WHERE tgname = 'audit_events_no_delete'
+                 AND tgrelid = 'audit_events'::regclass
+             ) THEN
+               CREATE TRIGGER audit_events_no_delete
+               BEFORE DELETE ON audit_events
+               FOR EACH ROW EXECUTE FUNCTION licenseguard_reject_audit_mutation();
+             END IF;
+           END;
+           $$""",
+        """INSERT INTO schema_migrations(version, applied_at)
+           VALUES (1, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT(version) DO NOTHING""",
+    ]
+    for statement in statements:
+        connection.execute(statement)
 
 
 def initialize_database():
-    with _connection() as connection:
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS licenses (
-                license_id TEXT PRIMARY KEY,
-                product_id TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                issued_at INTEGER NOT NULL,
-                expires_at INTEGER NOT NULL,
-                max_devices INTEGER NOT NULL CHECK (max_devices > 0),
-                revoked_at INTEGER
-            );
-            CREATE TABLE IF NOT EXISTS activations (
-                activation_id TEXT PRIMARY KEY,
-                license_id TEXT NOT NULL REFERENCES licenses(license_id),
-                installation_id TEXT NOT NULL,
-                public_key TEXT,
-                activated_at INTEGER NOT NULL,
-                last_seen_at INTEGER NOT NULL,
-                UNIQUE (license_id, installation_id)
-            );
-            CREATE TABLE IF NOT EXISTS activation_challenges (
-                challenge_id TEXT PRIMARY KEY,
-                license_id TEXT NOT NULL REFERENCES licenses(license_id),
-                installation_id TEXT NOT NULL,
-                nonce TEXT NOT NULL,
-                expires_at INTEGER NOT NULL,
-                consumed_at INTEGER
-            );
-            CREATE INDEX IF NOT EXISTS idx_activations_license
-                ON activations(license_id);
-            CREATE INDEX IF NOT EXISTS idx_challenges_expiry
-                ON activation_challenges(expires_at);
-            CREATE TABLE IF NOT EXISTS admin_totp_uses (
-                admin_id TEXT PRIMARY KEY,
-                last_counter INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS audit_events (
-                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                occurred_at INTEGER NOT NULL,
-                event_type TEXT NOT NULL,
-                license_id TEXT,
-                installation_id TEXT,
-                outcome TEXT NOT NULL,
-                details_json TEXT NOT NULL DEFAULT '{}'
-            );
-            CREATE INDEX IF NOT EXISTS idx_audit_events_time
-                ON audit_events(occurred_at DESC, event_id DESC);
-            CREATE TRIGGER IF NOT EXISTS audit_events_no_update
-                BEFORE UPDATE ON audit_events
-                BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
-                BEFORE DELETE ON audit_events
-                BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
-            """
-        )
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(activations)")}
-        if "public_key" not in columns:
-            connection.execute("ALTER TABLE activations ADD COLUMN public_key TEXT")
+    target = _target_key()
+    if target in _initialized_targets:
+        return
+    with _initialize_lock:
+        if target in _initialized_targets:
+            return
+        with _connection() as connection:
+            if _backend() == "postgres":
+                _initialize_postgres(connection)
+            else:
+                _initialize_sqlite(connection)
+        _initialized_targets.add(target)
+
+
+def _begin_write(connection):
+    connection.execute("BEGIN" if _backend() == "postgres" else "BEGIN IMMEDIATE")
+
+
+def _lock_license_row(connection, license_id: str):
+    if _backend() == "postgres":
+        connection.execute(
+            "SELECT license_id FROM licenses WHERE license_id = ? FOR UPDATE",
+            (license_id,),
+        ).fetchone()
 
 
 def store_license(license_id: str, product_id: str, subject: str,
@@ -151,7 +312,8 @@ def bind_device(license_id: str, installation_id: str, public_key: str,
                 challenge_id: str, now: int):
     initialize_database()
     with _connection() as connection:
-        connection.execute("BEGIN IMMEDIATE")
+        _begin_write(connection)
+        _lock_license_row(connection, license_id)
         challenge = connection.execute(
             """SELECT license_id, installation_id, expires_at, consumed_at
                FROM activation_challenges WHERE challenge_id = ?""",
@@ -229,7 +391,8 @@ def activate_device(license_id: str, installation_id: str, now: int):
     """Legacy helper retained for database-level seat tests; API uses bind_device."""
     initialize_database()
     with _connection() as connection:
-        connection.execute("BEGIN IMMEDIATE")
+        _begin_write(connection)
+        _lock_license_row(connection, license_id)
         license_row = connection.execute(
             "SELECT max_devices, revoked_at, expires_at FROM licenses WHERE license_id = ?",
             (license_id,),
@@ -288,8 +451,7 @@ def record_audit_event(event_type: str, outcome: str, now: int,
                        details: dict | None = None):
     """Append a minimal, secret-free audit event."""
     initialize_database()
-    safe_details = details or {}
-    encoded = json.dumps(safe_details, sort_keys=True, separators=(",", ":"))
+    encoded = json.dumps(details or {}, sort_keys=True, separators=(",", ":"))
     with _connection() as connection:
         connection.execute(
             """INSERT INTO audit_events
@@ -331,25 +493,23 @@ def list_audit_events(limit: int = 100, before_event_id: int | None = None):
         ]
 
 
-
 def consume_admin_totp_counter(admin_id: str, counter: int) -> bool:
-    """Atomically reject reuse of an already accepted TOTP time step."""
+    """Atomically consume a TOTP step using a conditional upsert on both databases."""
     initialize_database()
     with _connection() as connection:
-        connection.execute("BEGIN IMMEDIATE")
+        _begin_write(connection)
         row = connection.execute(
-            "SELECT last_counter FROM admin_totp_uses WHERE admin_id = ?",
-            (admin_id,),
-        ).fetchone()
-        if row is not None and row["last_counter"] >= counter:
-            connection.rollback()
-            return False
-        connection.execute(
             """INSERT INTO admin_totp_uses (admin_id, last_counter)
                VALUES (?, ?)
-               ON CONFLICT(admin_id) DO UPDATE SET last_counter = excluded.last_counter""",
+               ON CONFLICT(admin_id) DO UPDATE
+               SET last_counter = excluded.last_counter
+               WHERE admin_totp_uses.last_counter < excluded.last_counter
+               RETURNING admin_id""",
             (admin_id, counter),
-        )
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return False
         connection.commit()
         return True
 
