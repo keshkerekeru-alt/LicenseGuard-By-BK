@@ -70,7 +70,10 @@ def main(argv=None):
                 db.mark_audit_delivery_succeeded(event_id, int(time.time()))
                 delivered += 1
             except (urllib.error.URLError, TimeoutError, OSError, RuntimeError) as exc:
-                db.mark_audit_delivery_failed(event_id, attempts, int(time.time()), type(exc).__name__ + ": " + str(exc))
+                # Do not persist exception text: HTTP client errors can contain the
+                # configured webhook URL, including sensitive query parameters.
+                safe_error = ("HTTP " + str(exc.code)) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+                db.mark_audit_delivery_failed(event_id, attempts, int(time.time()), safe_error)
                 failed += 1
         print(json.dumps({"claimed": len(events), "delivered": delivered, "failed": failed}))
         return 0 if failed == 0 else 1
