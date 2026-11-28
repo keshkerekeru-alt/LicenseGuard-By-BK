@@ -21,7 +21,7 @@ from .schemas import (
 )
 from .service import issue_license, verify_license, issue_offline_lease
 from .rate_limit import InMemoryRateLimitMiddleware
-from .admin_auth import authenticate_admin
+from .admin_auth import authenticate_admin, _configured_keys\nfrom .service import _signer, _verification_keys
 
 app = FastAPI(title=settings.app_name, version="0.9.0", description="Ed25519-backed software license service")
 app.add_middleware(
@@ -34,9 +34,108 @@ app.add_middleware(
 )
 
 
-@app.get("/health")
+
+
+class RequestBodyLimitMiddleware:
+    """Buffer and bound API request bodies before handing them to the application."""
+
+    def __init__(self, app, max_bytes: int = 1_048_576):
+        if max_bytes < 1:
+            raise ValueError("max request body size must be positive")
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/v1/"):
+            await self.app(scope, receive, send)
+            return
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            body.extend(message.get("body", b""))
+            if len(body) > self.max_bytes:
+                payload = b'{"detail":"Request body too large"}'
+                await send({"type": "http.response.start", "status": 413, "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(payload)).encode("ascii")),
+                ]})
+                await send({"type": "http.response.body", "body": payload})
+                return
+            if not message.get("more_body", False):
+                break
+        delivered = False
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await self.app(scope, replay, send)
+
+
+class SecurityHeadersMiddleware:
+    def __init__(self, app, hsts_enabled: bool = False):
+        self.app = app
+        self.hsts_enabled = hsts_enabled
+
+    async def __call__(self, scope, receive, send):
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {key.lower() for key, _ in headers}
+                defaults = [
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"referrer-policy", b"no-referrer"),
+                    (b"x-frame-options", b"DENY"),
+                ]
+                if scope.get("path", "").startswith("/v1/"):
+                    defaults.append((b"cache-control", b"no-store"))
+                if self.hsts_enabled:
+                    defaults.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
+                headers.extend((key, value) for key, value in defaults if key not in existing)
+                message = {**message, "headers": headers}
+            await send(message)
+        await self.app(scope, receive, send_with_headers)
+
+
+def validate_production_configuration() -> None:
+    if settings.environment.strip().lower() not in {"production", "prod"}:
+        return
+    problems = []
+    if not settings.database_url.strip().startswith(("postgres://", "postgresql://")):
+        problems.append("DATABASE_URL must use PostgreSQL in production")
+    if not settings.rate_limit_redis_url.strip():
+        problems.append("RATE_LIMIT_REDIS_URL is required in production")
+    if not settings.aws_kms_key_id.strip():
+        problems.append("AWS_KMS_KEY_ID is required in production")
+    if not settings.license_verify_keys_json.strip():
+        problems.append("LICENSE_VERIFY_KEYS_JSON is required in production")
+    if not settings.license_signing_kid.strip():
+        problems.append("LICENSE_SIGNING_KID is required in production")
+    if not settings.admin_api_keys_json.strip():
+        problems.append("ADMIN_API_KEYS_JSON with scoped keys and TOTP is required in production")
+    else:
+        try:
+            if not _configured_keys():
+                problems.append("ADMIN_API_KEYS_JSON must contain at least one administrator")
+        except RuntimeError:
+            problems.append("ADMIN_API_KEYS_JSON is invalid")
+    if settings.max_request_body_bytes < 1024:
+        problems.append("MAX_REQUEST_BODY_BYTES must be at least 1024")
+    if problems:
+        raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
+
+
+@app.on_event("startup")
+def enforce_production_configuration():
+    validate_production_configuration()
+\n\n@app.get("/health")
 def health():
-    return {"status": "ok", "service": settings.app_name}
+    return {"status": "ok", "service": settings.app_name}\n\n\n@app.get("/ready")\ndef readiness():\n    try:\n        db.check_database_connection()\n        _verification_keys()\n        if settings.environment.strip().lower() in {"production", "prod"}:\n            _signer()\n        return {"status": "ready"}\n    except Exception as exc:\n        raise HTTPException(status_code=503, detail="Service not ready") from exc
 
 
 @app.post("/v1/licenses/issue", response_model=IssueLicenseResponse)
