@@ -75,6 +75,12 @@ def test_postgres_kms_vault_persists_wrapped_keys(postgres_database):
         assert record is not None
         assert record["key_type"] == "AES-256-GCM"
         assert record["status"] == "active"
+        with db._connection() as connection:
+            rls = connection.execute(
+                """SELECT relrowsecurity FROM pg_class
+                   WHERE oid = 'private.licenseguard_kms_keys'::regclass"""
+            ).fetchone()
+        assert rls["relrowsecurity"] is True
         assert manager.decrypt(key_id, manager.encrypt(key_id, b"postgres kms test")) == b"postgres kms test"
     finally:
         with db._connection() as connection:
