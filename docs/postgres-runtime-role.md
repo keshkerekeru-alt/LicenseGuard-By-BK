@@ -2,7 +2,7 @@
 
 ## Status
 
-**Partially implemented on the feature branch; not applied to the production Supabase project.** Production application startup now verifies the existing schema instead of applying DDL, and an explicit owner-run migration command exists. A restricted runtime role is still not ready: the end-to-end PostgreSQL role test now passes in CI (4 PostgreSQL integration tests, including the restricted-role suite). Production-specific grants and policies still require a controlled review before application. Do not switch the production `DATABASE_URL` until those checks pass.
+**Partially implemented on the feature branch; not applied to the production Supabase project.** Production application startup now verifies the existing schema instead of applying DDL, and an explicit owner-run migration command exists. A restricted runtime role is still not ready: the end-to-end PostgreSQL role test now passes in CI (5 PostgreSQL integration tests, including restricted-role provisioning, runtime access, and KMS signing). Production-specific grants and policies still require a controlled review before application. Do not switch the production `DATABASE_URL` until those checks pass.
 
 ## Why the current owner connection is unsafe
 
@@ -60,7 +60,7 @@ After creating the login role securely in the Supabase control plane, run this u
 ENVIRONMENT=production LICENSEGUARD_RUNTIME_DB_ROLE=licenseguard_runtime python scripts/provision_runtime_role.py
 ```
 
-This command has not been run against the production project. The PostgreSQL CI integration test exercises this exact provisioner against a temporary login role and an isolated schema; the latest role-provisioner test run passed.
+This command has not been run against the production project. The PostgreSQL CI integration test exercises this exact provisioner against a temporary login role and an isolated schema; the latest role-provisioner and restricted KMS signing tests passed.
 
 ## Production readiness enforcement
 
