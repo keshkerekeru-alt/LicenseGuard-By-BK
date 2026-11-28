@@ -1,0 +1,16 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_name: str = "LicenseGuard AI"
+    license_issuer: str = "https://licenseguard.example"
+    license_audience: str = "licenseguard-client"
+    admin_api_key: str = "change-me"
+    license_signing_private_key: str = ""
+    license_verify_public_key: str = ""
+    max_license_ttl_seconds: int = 31_536_000
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+
+settings = Settings()
