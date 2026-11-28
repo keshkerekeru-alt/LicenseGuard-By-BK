@@ -56,9 +56,9 @@ The following is a starting privilege matrix derived from the current database a
 | `audit_events` | Yes | Yes | No | No | Read and append-only audit events |
 | `audit_outbox` | Yes | Yes | Yes | No | Trigger enqueue and delivery/retry state |
 | `private.licenseguard_kms_keys` | Yes | Yes | Yes | No | List, create, retrieve wrapped keys, and change status |
-| `schema_migrations` | No | No | No | No | Deployment/migration identity only |
+| `schema_migrations` | Yes | No | No | No | Runtime reads the applied schema version; only the migration identity writes it |
 
-The audit identity sequence (currently generated for `audit_events.event_id`) needs only the minimum sequence privilege required for inserts, normally `USAGE`; confirm the exact sequence name from the target database before granting it. Do not grant broad `ALL ON ALL TABLES` or `ALL ON ALL SEQUENCES`.
+The runtime role needs read-only access to `schema_migrations` (including a SELECT RLS policy) because production startup verifies the applied version. The audit identity sequence (currently generated for `audit_events.event_id`) needs only the minimum sequence privilege required for inserts, normally `USAGE`; confirm the exact sequence name from the target database before granting it. Do not grant broad `ALL ON ALL TABLES` or `ALL ON ALL SEQUENCES`.
 
 ## RLS policy model
 
