@@ -912,6 +912,89 @@ def get_activation_for_lease(license_id: str, installation_id: str):
         return dict(row) if row else None
 
 
+
+def initialize_kms_schema():
+    """Create the private key metadata table; private key bytes are always wrapped."""
+    initialize_database()
+    with _connection() as connection:
+        if _backend() == "postgres":
+            connection.execute("CREATE SCHEMA IF NOT EXISTS private")
+            connection.execute("""CREATE TABLE IF NOT EXISTS private.licenseguard_kms_keys (
+                key_id TEXT PRIMARY KEY,
+                key_type TEXT NOT NULL,
+                wrapped_private_key TEXT NOT NULL,
+                public_key TEXT,
+                status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
+                created_at BIGINT NOT NULL,
+                retired_at BIGINT
+            )""")
+            connection.execute("ALTER TABLE private.licenseguard_kms_keys ENABLE ROW LEVEL SECURITY")
+            connection.execute("REVOKE ALL ON private.licenseguard_kms_keys FROM PUBLIC, anon, authenticated")
+            connection.execute("GRANT SELECT, INSERT, UPDATE ON private.licenseguard_kms_keys TO postgres")
+        else:
+            connection.execute("""CREATE TABLE IF NOT EXISTS licenseguard_kms_keys (
+                key_id TEXT PRIMARY KEY,
+                key_type TEXT NOT NULL,
+                wrapped_private_key TEXT NOT NULL,
+                public_key TEXT,
+                status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
+                created_at INTEGER NOT NULL,
+                retired_at INTEGER
+            )""")
+        connection.execute(
+            ("CREATE INDEX IF NOT EXISTS idx_lg_kms_status ON private.licenseguard_kms_keys(status, key_type)"
+             if _backend() == "postgres" else
+             "CREATE INDEX IF NOT EXISTS idx_lg_kms_status ON licenseguard_kms_keys(status, key_type)")
+        )
+
+
+def kms_insert_key(key_id: str, key_type: str, wrapped_private_key: str,
+                   public_key: str | None, created_at: int):
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        connection.execute(
+            f"INSERT INTO {table} (key_id, key_type, wrapped_private_key, public_key, status, created_at) "
+            "VALUES (?, ?, ?, ?, 'active', ?)",
+            (key_id, key_type, wrapped_private_key, public_key, created_at),
+        )
+
+
+def kms_get_key(key_id: str):
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        row = connection.execute(
+            f"SELECT key_id, key_type, wrapped_private_key, public_key, status, created_at, retired_at "
+            f"FROM {table} WHERE key_id = ?", (key_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def kms_list_keys():
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        rows = connection.execute(
+            f"SELECT key_id, key_type, public_key, status, created_at, retired_at "
+            f"FROM {table} ORDER BY created_at DESC, key_id"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def kms_set_key_status(key_id: str, status: str, retired_at: int | None = None) -> bool:
+    if status not in {"active", "verify_only", "disabled"}:
+        raise ValueError("invalid KMS key status")
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        cursor = connection.execute(
+            f"UPDATE {table} SET status = ?, retired_at = ? WHERE key_id = ?",
+            (status, retired_at, key_id),
+        )
+        return cursor.rowcount == 1
+
+
 def check_database_connection() -> None:
     """Open a fresh connection and execute a minimal readiness query."""
     with _connection() as connection:
