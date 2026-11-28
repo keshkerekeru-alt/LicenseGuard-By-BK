@@ -1,7 +1,17 @@
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 from .config import settings
+
+
+@contextmanager
+def _connection():
+    connection = _connect()
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 
 def _connect():
@@ -15,7 +25,7 @@ def _connect():
 
 
 def initialize_database():
-    with _connect() as connection:
+    with _connection() as connection:
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS licenses (
