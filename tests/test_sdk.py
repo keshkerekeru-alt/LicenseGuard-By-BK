@@ -84,3 +84,36 @@ def test_sdk_error_does_not_leak_response_body_or_credentials():
             )
     assert "sensitive server diagnostic" not in str(exc.value)
     assert "secret-key" not in str(exc.value)
+
+
+def test_sdk_license_lifecycle_methods_use_admin_auth_and_safe_urls():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"status": "suspended", "license_id": "id"})
+
+    with LicenseGuardClient("https://license.example", transport=httpx.MockTransport(handler)) as client:
+        client.list_licenses(
+            limit=25, q="customer & product",
+            admin_api_key="admin-secret", admin_totp="123456",
+        )
+        client.get_license(
+            "license/one", admin_api_key="admin-secret", admin_totp="123456"
+        )
+        client.suspend_license(
+            "license/one", reason="payment review & fraud",
+            admin_api_key="admin-secret", admin_totp="123456",
+        )
+        client.reactivate_license(
+            "license/one", admin_api_key="admin-secret", admin_totp="123456"
+        )
+
+    assert seen[0].url.path == "/v1/licenses"
+    assert seen[0].url.params["q"] == "customer & product"
+    assert seen[1].url.path == "/v1/licenses/license%2Fone"
+    assert seen[2].url.path == "/v1/licenses/license%2Fone/suspend"
+    assert seen[2].url.params["reason"] == "payment review & fraud"
+    assert seen[3].url.path == "/v1/licenses/license%2Fone/reactivate"
+    assert all(request.headers["x-admin-api-key"] == "admin-secret" for request in seen)
+    assert all(request.headers["x-admin-totp"] == "123456" for request in seen)
