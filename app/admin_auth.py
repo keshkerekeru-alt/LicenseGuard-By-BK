@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from .config import settings
+from . import db
 
 
 @dataclass(frozen=True)
@@ -26,21 +27,25 @@ def _totp_code(secret: str, counter: int) -> str:
     return f"{binary % 1_000_000:06d}"
 
 
-def verify_totp(secret: str, provided_code: str, now: float | None = None) -> bool:
+def matching_totp_counter(secret: str, provided_code: str, now: float | None = None) -> int | None:
     if not re.fullmatch(r"[0-9]{6}", provided_code or ""):
-        return False
+        return None
     try:
-        # Validate Base32 and require a non-trivial shared secret.
         key = base64.b32decode(secret, casefold=True)
         if len(key) < 16:
-            return False
+            return None
     except (ValueError, TypeError):
-        return False
+        return None
     current_counter = int((time.time() if now is None else now) // 30)
-    return any(
-        hmac.compare_digest(_totp_code(secret, current_counter + offset), provided_code)
-        for offset in (-1, 0, 1)
-    )
+    # Prefer the exact current step, then allow one step of clock skew.
+    for counter in (current_counter, current_counter - 1, current_counter + 1):
+        if hmac.compare_digest(_totp_code(secret, counter), provided_code):
+            return counter
+    return None
+
+
+def verify_totp(secret: str, provided_code: str, now: float | None = None) -> bool:
+    return matching_totp_counter(secret, provided_code, now) is not None
 
 
 def _configured_keys() -> dict:
@@ -93,16 +98,18 @@ def authenticate_admin(
         if matched is None:
             raise HTTPException(status_code=401, detail="Unauthorized")
         principal, totp_secret = matched
-        if not verify_totp(totp_secret, provided_totp):
-            raise HTTPException(status_code=401, detail="Invalid or missing MFA code")
         if "*" not in principal.roles and required_role not in principal.roles:
             raise HTTPException(status_code=403, detail="Insufficient administrator role")
+        counter = matching_totp_counter(totp_secret, provided_totp)
+        if counter is None or not db.consume_admin_totp_counter(principal.key_id, counter):
+            raise HTTPException(status_code=401, detail="Invalid, expired, or reused MFA code")
         return principal
 
     # Backward-compatible single-key mode; MFA is mandatory here too.
     legacy = settings.admin_api_key
     if not legacy or legacy == "change-me" or not hmac.compare_digest(provided_key, legacy):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    if not verify_totp(settings.admin_totp_secret, provided_totp):
-        raise HTTPException(status_code=401, detail="Invalid or missing MFA code")
+    counter = matching_totp_counter(settings.admin_totp_secret, provided_totp)
+    if counter is None or not db.consume_admin_totp_counter("legacy-admin", counter):
+        raise HTTPException(status_code=401, detail="Invalid, expired, or reused MFA code")
     return AdminPrincipal("legacy-admin", frozenset({"*"}))
