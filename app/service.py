@@ -3,7 +3,7 @@ import uuid
 
 from . import db
 from .config import settings
-from .crypto import load_private_key, load_public_key, sign_claims, verify_token, LicenseTokenError
+from .crypto import (load_private_key, load_public_key, sign_claims, verify_token, LicenseTokenError, sign_offline_lease, installation_key_fingerprint)
 
 
 def issue_license(data) -> tuple[str, str, int]:
@@ -71,3 +71,40 @@ def verify_license(token: str, expected_product_id: str | None = None) -> tuple[
         return True, "valid", claims
     except LicenseTokenError:
         return False, "invalid_signature_or_token", None
+
+
+def issue_offline_lease(token: str, installation_id: str, lease_seconds: int):
+    """Issue a short-lived, device-key-bound offline lease for an active activation."""
+    valid, reason, claims = verify_license(token)
+    if not valid:
+        raise ValueError(reason)
+    activation = db.get_activation_for_lease(claims["jti"], installation_id)
+    if activation is None or not activation.get("public_key"):
+        raise ValueError("device_not_activated")
+    now = int(time.time())
+    if activation["revoked_at"] is not None:
+        raise ValueError("revoked")
+    if activation["expires_at"] <= now:
+        raise ValueError("expired")
+    expires_at = min(now + lease_seconds, activation["expires_at"], claims["exp"])
+    if expires_at <= now:
+        raise ValueError("expired")
+    lease_id = str(uuid.uuid4())
+    lease_claims = {
+        "iss": settings.license_issuer,
+        "aud": settings.license_audience,
+        "jti": lease_id,
+        "license_jti": claims["jti"],
+        "installation_id": installation_id,
+        "device_key_sha256": installation_key_fingerprint(activation["public_key"]),
+        "iat": now,
+        "nbf": now,
+        "exp": expires_at,
+        "product_id": claims["product_id"],
+        "features": claims["features"],
+        "schema_version": 1,
+    }
+    lease = sign_offline_lease(
+        lease_claims, load_private_key(settings.license_signing_private_key)
+    )
+    return lease, lease_id, expires_at
