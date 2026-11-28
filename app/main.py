@@ -204,22 +204,31 @@ def metrics(authorization: str = Header(default="")):
 
 @app.get("/ready")
 async def readiness():
+    # Report only the failing dependency category; never expose connection strings or secrets.
     try:
         db.check_database_connection()
-        _verification_keys()
-        if settings.environment.strip().lower() in {"production", "prod"}:
-            _signer()
-        if settings.rate_limit_redis_url.strip():
-            redis_client = Redis.from_url(settings.rate_limit_redis_url, decode_responses=False)
-            try:
-                await redis_client.ping()
-            finally:
-                await redis_client.aclose()
-        elif settings.environment.strip().lower() in {"production", "prod"}:
-            raise RuntimeError("Redis is required in production")
-        return {"status": "ready"}
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Service not ready") from exc
+        raise HTTPException(status_code=503, detail="database_unavailable") from exc
+    try:
+        _verification_keys()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="verification_keys_unavailable") from exc
+    if settings.environment.strip().lower() in {"production", "prod"}:
+        try:
+            _signer()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="signing_service_unavailable") from exc
+    if settings.rate_limit_redis_url.strip():
+        redis_client = Redis.from_url(settings.rate_limit_redis_url, decode_responses=False)
+        try:
+            await redis_client.ping()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="redis_unavailable") from exc
+        finally:
+            await redis_client.aclose()
+    elif settings.environment.strip().lower() in {"production", "prod"}:
+        raise HTTPException(status_code=503, detail="redis_not_configured")
+    return {"status": "ready"}
 
 
 @app.get("/v1/licenses")
