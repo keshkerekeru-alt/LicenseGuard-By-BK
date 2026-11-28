@@ -155,3 +155,25 @@ def test_oversized_admin_api_key_is_rejected(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as exc:
         authenticate_admin("x" * 513, "license:read", _code())
     assert exc.value.status_code == 401
+
+
+def test_database_admin_credential_authenticates_with_encrypted_totp(monkeypatch, tmp_path):
+    from cryptography.fernet import Fernet
+    from app import db
+
+    encryption_key = Fernet.generate_key().decode("ascii")
+    encrypted = Fernet(encryption_key.encode("ascii")).encrypt(SECRET.encode("ascii")).decode("ascii")
+    monkeypatch.setattr(admin_auth.settings, "admin_credential_encryption_key", encryption_key)
+    monkeypatch.setattr(admin_auth.settings, "database_path", str(tmp_path / "db-admin.sqlite3"))
+    monkeypatch.setattr(admin_auth.settings, "database_url", "")
+    monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", "")
+    monkeypatch.setattr(admin_auth.time, "time", lambda: TEST_TIME)
+    db._initialized_targets.clear()
+    api_key = "test-database-admin-value"
+    digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    db.create_admin_credential(
+        "db-admin", digest, ["admin:manage"], encrypted, TEST_TIME, "bootstrap"
+    )
+    principal = authenticate_admin(api_key, "admin:manage", _code())
+    assert principal.key_id == "db-admin"
+    assert principal.roles == frozenset({"admin:manage"})
