@@ -6,7 +6,7 @@ This roadmap describes the direction of the project. It is not a promise of rele
 
 - Signed license issuance and verification using Ed25519.
 - Verification key IDs and overlapping keyring support for signing-key rotation.
-- Administrator API keys with scoped roles and TOTP MFA.
+- Environment-managed bootstrap administrator keys plus database-managed credentials with scoped roles, encrypted TOTP seeds, MFA-protected create/list/update/revoke endpoints, and last-admin safeguards.
 - Challenge-response device activation and device-seat management.
 - Installation-bound offline leases with bounded expiry.
 - SQLite and PostgreSQL persistence.
@@ -16,7 +16,7 @@ This roadmap describes the direction of the project. It is not a promise of rele
 
 ## Next engineering priorities
 
-1. **Administrator lifecycle** — individual administrator enrollment, credential rotation, revocation, and recovery. The current helper generates scoped credentials but does not manage their lifecycle.
+1. **Administrator identity hardening** — bootstrap migration, approval and recovery workflows, TOTP recovery, and safe encryption-key rotation. Database-managed credential creation, role updates, and revocation are now implemented; bootstrap credentials remain configuration-managed.
 2. **External audit delivery** — durable delivery to object storage or SIEM with retry, delivery state, and integrity verification.
 3. **Integration validation** — repeatable end-to-end tests against real AWS KMS test resources. SQLite, PostgreSQL, and Redis are covered in CI; live AWS KMS signing is not.
 4. **Deployment reference** — container/deployment examples, TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
