@@ -13,6 +13,8 @@ from .config import settings
 from . import db
 
 
+ADMIN_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\Z")
+
 ALLOWED_ADMIN_ROLES = {
     "license:issue",
     "license:revoke",
@@ -69,16 +71,16 @@ def _configured_keys() -> dict:
         raise RuntimeError("ADMIN_API_KEYS_JSON must be valid JSON") from exc
     if not isinstance(value, dict):
         raise RuntimeError("ADMIN_API_KEYS_JSON must be a JSON object")
+    seen_digests = set()
     for key_id, entry in value.items():
         if (
             not isinstance(key_id, str)
-            or not key_id
+            or not ADMIN_KEY_ID_PATTERN.fullmatch(key_id)
             or not isinstance(entry, dict)
             or not isinstance(entry.get("sha256"), str)
             or len(entry["sha256"]) != 64
             or any(c not in "0123456789abcdef" for c in entry["sha256"])
-            or len(key_id) > 64
-            or any(ch.isspace() for ch in key_id)
+            or entry["sha256"] in seen_digests
             or not isinstance(entry.get("roles"), list)
             or not entry["roles"]
             or not all(
@@ -90,6 +92,7 @@ def _configured_keys() -> dict:
             or _invalid_base32_secret(entry["totp_secret"])
         ):
             raise RuntimeError("Invalid administrator key configuration")
+        seen_digests.add(entry["sha256"])
     return value
 
 
@@ -103,7 +106,7 @@ def _invalid_base32_secret(secret: str) -> bool:
 def authenticate_admin(
     provided_key: str, required_role: str, provided_totp: str
 ) -> AdminPrincipal:
-    if not provided_key:
+    if not isinstance(provided_key, str) or not provided_key or len(provided_key) > 512:
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     configured = _configured_keys()
