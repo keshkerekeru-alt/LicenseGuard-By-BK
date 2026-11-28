@@ -190,3 +190,26 @@ def test_application_database_access_works_with_nobypassrls_runtime_role(restric
     assert any(item["key_id"] == key_id for item in manager.list_keys())
     assert manager.set_key_status(key_id, "verify_only")
     assert manager.decrypt(key_id, envelope) == b"runtime role KMS check"
+
+
+def test_runtime_role_provisioner_rejects_bypassrls_login():
+    from app.db_role import provision_runtime_role
+
+    base_dsn = os.getenv("TEST_DATABASE_URL")
+    if not base_dsn:
+        pytest.skip("TEST_DATABASE_URL is not configured")
+    role = "lg_unsafe_" + uuid.uuid4().hex[:12]
+    password = uuid.uuid4().hex
+    with psycopg.connect(base_dsn, autocommit=True) as admin:
+        admin.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} BYPASSRLS").format(
+                sql.Identifier(role), sql.Literal(password)
+            )
+        )
+    try:
+        with psycopg.connect(base_dsn) as admin:
+            with pytest.raises(RuntimeError, match="runtime_role_has_unsafe_attributes"):
+                provision_runtime_role(admin, role, app_schema="public")
+    finally:
+        with psycopg.connect(base_dsn, autocommit=True) as admin:
+            admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(role)))
