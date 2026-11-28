@@ -37,3 +37,8 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Automated tests run through GitHub Actions; a successful CI run is required for each release.
 
 Do not deploy this starter as a production DRM service until these controls are implemented, tested, and independently reviewed.
+
+
+## Offline lease considerations
+
+Offline leases are separate Ed25519-signed `LGL` tokens, limited to 300–604800 seconds and never beyond the license expiry. They are issued only for an active server-side activation and bind to the SHA-256 fingerprint of that activation's installation public key. Revocation cannot be delivered to an offline client until reconnect or lease expiry. Clients must validate the pinned issuer and audience, signature, time claims, installation ID, and the public-key fingerprint derived from the locally stored installation private key. Device binding is not hardware-backed attestation; a compromised client can still patch enforcement or roll back its clock.
