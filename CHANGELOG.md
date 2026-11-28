@@ -1,3 +1,9 @@
+## Unreleased
+
+- Add a database-backed administrator credential registry with encrypted TOTP seeds, scoped role updates, revocation, and audit events.
+- Add MFA-protected administrator credential management endpoints and last-admin lockout safeguards.
+- Preserve environment-managed credentials as the bootstrap and compatibility path.
+
 # Changelog
 
 All notable project changes will be documented here.
