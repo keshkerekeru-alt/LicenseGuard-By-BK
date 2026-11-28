@@ -21,6 +21,7 @@ ALLOWED_ADMIN_ROLES = {
     "license:read",
     "license:suspend",
     "license:manage_devices",
+    "admin:manage",
     "audit:read",
     "*",
 }
@@ -108,6 +109,30 @@ def authenticate_admin(
 ) -> AdminPrincipal:
     if not isinstance(provided_key, str) or not provided_key or len(provided_key) > 512:
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+    candidate = hashlib.sha256(provided_key.encode("utf-8")).hexdigest()
+    stored = db.get_admin_credential_by_digest(candidate)
+    if stored is not None:
+        if stored["revoked_at"] is not None:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        try:
+            from cryptography.fernet import Fernet, InvalidToken
+            encryption_key = settings.admin_credential_encryption_key.strip()
+            if not encryption_key:
+                raise RuntimeError("ADMIN_CREDENTIAL_ENCRYPTION_KEY is required for database credentials")
+            totp_secret = Fernet(encryption_key.encode("ascii")).decrypt(
+                stored["totp_secret_ciphertext"].encode("ascii")
+            ).decode("ascii")
+            roles = json.loads(stored["roles_json"])
+        except Exception as exc:
+            raise RuntimeError("Database administrator credential cannot be decrypted") from exc
+        principal = AdminPrincipal(stored["key_id"], frozenset(roles))
+        if "*" not in principal.roles and required_role not in principal.roles:
+            raise HTTPException(status_code=403, detail="Insufficient administrator role")
+        counter = matching_totp_counter(totp_secret, provided_totp)
+        if counter is None or not db.consume_admin_totp_counter(principal.key_id, counter):
+            raise HTTPException(status_code=401, detail="Invalid, expired, or reused MFA code")
+        return principal
 
     configured = _configured_keys()
     if configured:
