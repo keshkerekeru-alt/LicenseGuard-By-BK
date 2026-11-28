@@ -243,9 +243,9 @@ def activate(request: ActivateDeviceRequest):
             return ActivateDeviceResponse(activated=False, reason="challenge_expired")
 
         message = (
-            "LicenseGuard activation v1\\n"
-            f"{request.challenge_id}\\n{challenge['nonce']}\\n"
-            f"{claims['jti']}\\n{request.installation_id}"
+            "LicenseGuard activation v1\n"
+            f"{request.challenge_id}\n{challenge['nonce']}\n"
+            f"{claims['jti']}\n{request.installation_id}"
         )
         if not verify_installation_proof(request.public_key, request.signature, message):
             db.record_audit_event(
