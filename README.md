@@ -25,7 +25,7 @@ cp .env.example .env
 python scripts/generate_keys.py
 ```
 
-Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. Set a long random `ADMIN_API_KEY`. The SQLite database path defaults to `.licenseguard.sqlite3`.
+Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. For initial setup, set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, and roles (`license:issue`, `license:revoke`, `audit:read`, or `*`). When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key is ignored. The SQLite database path defaults to `.licenseguard.sqlite3`.
 
 Run:
 
@@ -38,12 +38,12 @@ API docs: http://127.0.0.1:8000/docs
 ## API
 
 - `GET /health` — health check
-- `POST /v1/licenses/issue` — issue a signed license (requires `X-Admin-API-Key`)
+- `POST /v1/licenses/issue` — issue a signed license (requires `license:issue` role)
 - `POST /v1/licenses/verify` — verify signature, claims, database record, and revocation status
 - `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
 - `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
-- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `X-Admin-API-Key`)
-- `GET /v1/admin/audit-events` — read append-only audit events (requires `X-Admin-API-Key`; supports `limit` and `before_event_id` pagination)
+- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role)
+- `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role; supports `limit` and `before_event_id` pagination)
 
 All `/v1/*` API paths are limited per source IP. Defaults are 60 requests per 60-second fixed window. A rejected request receives HTTP `429` and a `Retry-After` header. `/health` is excluded.
 
@@ -78,7 +78,7 @@ pytest
 
 ## Current scope / next milestones
 
-1. Add admin RBAC/MFA and move audit logs to separately controlled storage.
+1. Add MFA for administrator identities and move audit logs to separately controlled storage.
 2. Add bounded offline leases and client SDK examples.
 3. Add key rotation, PostgreSQL migrations, operational monitoring, and deployment hardening.
 4. Add packaging and layered tamper-resistance guidance.
