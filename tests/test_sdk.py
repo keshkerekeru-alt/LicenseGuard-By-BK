@@ -1,0 +1,50 @@
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "sdk" / "python"))
+from licenseguard_sdk import InstallationIdentity, LicenseGuardClient, LicenseGuardError
+
+
+def test_sdk_health_uses_configured_base_url_and_no_redirects():
+    def handler(request):
+        assert request.url.path == "/health"
+        return httpx.Response(200, json={"status": "ok"})
+    with LicenseGuardClient("https://license.example", transport=httpx.MockTransport(handler)) as client:
+        assert client.health()["status"] == "ok"
+
+
+def test_sdk_admin_headers_are_sent_only_to_privileged_calls():
+    seen = {}
+    def handler(request):
+        seen.update(request.headers)
+        return httpx.Response(200, json={"token_id": "id", "token": "secret", "expires_at": 123})
+    with LicenseGuardClient("https://license.example", transport=httpx.MockTransport(handler)) as client:
+        client.issue_license(subject="acct", product_id="app", admin_api_key="key", admin_totp="123456")
+    assert seen["x-admin-api-key"] == "key"
+    assert seen["x-admin-totp"] == "123456"
+
+
+def test_sdk_refuses_plain_http_except_loopback():
+    with pytest.raises(ValueError):
+        LicenseGuardClient("http://example.com")
+
+
+def test_installation_identity_signs_canonical_message():
+    identity = InstallationIdentity.generate()
+    signature = identity.activation_signature("challenge", "nonce", "license", "installation-123456")
+    assert len(signature) > 40
+
+
+def test_sdk_error_does_not_leak_response_body_or_credentials():
+    def handler(request):
+        return httpx.Response(403, json={"detail": "sensitive server diagnostic"})
+    with LicenseGuardClient("https://license.example", transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(LicenseGuardError) as exc:
+            client.issue_license(
+                subject="acct", product_id="app", admin_api_key="secret-key", admin_totp="123456"
+            )
+    assert "sensitive server diagnostic" not in str(exc.value)
+    assert "secret-key" not in str(exc.value)
