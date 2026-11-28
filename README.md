@@ -82,6 +82,10 @@ Set `ENVIRONMENT=production` to enable fail-closed startup validation. Productio
 
 See [backup, restore, and audit export procedures](docs/operations.md) for verified PostgreSQL backups, guarded restores, and chronological audit JSONL exports.
 
+## Python SDK
+
+A small synchronous Python client for license verification, issue/revoke operations, offline leases and Ed25519 device activation is available in [`sdk/python`](sdk/python) with usage notes in [docs/python-sdk.md](docs/python-sdk.md).
+
 ## Monitoring and metrics
 
 See [monitoring and metrics](docs/monitoring.md) for the optional authenticated Prometheus endpoint and alerting guidance.
