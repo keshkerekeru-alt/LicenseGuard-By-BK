@@ -141,6 +141,23 @@ def _initialize_sqlite(connection):
             outcome TEXT NOT NULL,
             details_json TEXT NOT NULL DEFAULT '{}'
         );
+        CREATE TABLE IF NOT EXISTS audit_outbox (
+            event_id INTEGER PRIMARY KEY REFERENCES audit_events(event_id),
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at INTEGER NOT NULL DEFAULT 0,
+            claimed_until INTEGER,
+            delivered_at INTEGER,
+            dead_lettered_at INTEGER,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_outbox_pending
+            ON audit_outbox(delivered_at, dead_lettered_at, next_attempt_at, claimed_until);
+        CREATE TRIGGER IF NOT EXISTS audit_events_enqueue_delivery
+            AFTER INSERT ON audit_events
+            BEGIN
+                INSERT INTO audit_outbox(event_id, next_attempt_at)
+                VALUES (NEW.event_id, NEW.occurred_at);
+            END;
         CREATE INDEX IF NOT EXISTS idx_audit_events_time
             ON audit_events(occurred_at DESC, event_id DESC);
         CREATE TRIGGER IF NOT EXISTS audit_events_no_update
@@ -179,6 +196,10 @@ def _initialize_sqlite(connection):
     connection.execute(
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
         (4,),
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
+        (5,),
     )
 
 
@@ -225,6 +246,16 @@ def _initialize_postgres(connection):
             license_id TEXT, installation_id TEXT, outcome TEXT NOT NULL,
             details_json TEXT NOT NULL DEFAULT '{}'
         )""",
+        """CREATE TABLE IF NOT EXISTS audit_outbox (
+            event_id BIGINT PRIMARY KEY REFERENCES audit_events(event_id),
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at BIGINT NOT NULL DEFAULT 0,
+            claimed_until BIGINT,
+            delivered_at BIGINT,
+            dead_lettered_at BIGINT,
+            last_error TEXT
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_audit_outbox_pending ON audit_outbox(delivered_at, dead_lettered_at, next_attempt_at, claimed_until)",
         "CREATE INDEX IF NOT EXISTS idx_activations_license ON activations(license_id)",
         "CREATE INDEX IF NOT EXISTS idx_challenges_expiry ON activation_challenges(expires_at)",
         "CREATE INDEX IF NOT EXISTS idx_audit_events_time ON audit_events(occurred_at DESC, event_id DESC)",
@@ -234,6 +265,9 @@ def _initialize_postgres(connection):
         "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspension_reason TEXT",
         "CREATE INDEX IF NOT EXISTS idx_activations_license_status ON activations(license_id, revoked_at)",
         """INSERT INTO schema_migrations(version, applied_at)
+           VALUES (5, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT(version) DO NOTHING""",
+        """INSERT INTO schema_migrations(version, applied_at)
            VALUES (4, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
         """INSERT INTO schema_migrations(version, applied_at)
@@ -242,8 +276,29 @@ def _initialize_postgres(connection):
         """INSERT INTO schema_migrations(version, applied_at)
            VALUES (2, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
+        """CREATE OR REPLACE FUNCTION licenseguard_enqueue_audit_delivery()
+           RETURNS trigger LANGUAGE plpgsql AS $
+           BEGIN
+               INSERT INTO audit_outbox(event_id, next_attempt_at)
+               VALUES (NEW.event_id, NEW.occurred_at);
+               RETURN NEW;
+           END;
+           $""",
+        """DO $
+           BEGIN
+             IF NOT EXISTS (
+               SELECT 1 FROM pg_trigger
+               WHERE tgname = 'audit_events_enqueue_delivery'
+                 AND tgrelid = 'audit_events'::regclass
+             ) THEN
+               CREATE TRIGGER audit_events_enqueue_delivery
+               AFTER INSERT ON audit_events
+               FOR EACH ROW EXECUTE FUNCTION licenseguard_enqueue_audit_delivery();
+             END IF;
+           END;
+           $""",
         """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
-           RETURNS trigger LANGUAGE plpgsql AS $$
+           RETURNS trigger LANGUAGE plpgsql AS $
            BEGIN
                RAISE EXCEPTION 'audit_events are append-only';
            END;
@@ -726,6 +781,94 @@ def list_audit_events(limit: int = 100, before_event_id: int | None = None):
             for row in rows
         ]
 
+
+
+
+def claim_audit_deliveries(now: int, limit: int = 100, lease_seconds: int = 60):
+    """Claim pending outbox rows for at-least-once delivery by one worker."""
+    if limit < 1 or limit > 1000 or lease_seconds < 10 or lease_seconds > 3600:
+        raise ValueError("invalid audit delivery claim bounds")
+    initialize_database()
+    with _connection() as connection:
+        _begin_write(connection)
+        query = """SELECT o.event_id, o.attempts, e.occurred_at, e.event_type,
+                          e.license_id, e.installation_id, e.outcome, e.details_json
+                   FROM audit_outbox AS o
+                   JOIN audit_events AS e ON e.event_id = o.event_id
+                   WHERE o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
+                     AND o.next_attempt_at <= ?
+                     AND (o.claimed_until IS NULL OR o.claimed_until <= ?)
+                   ORDER BY o.event_id ASC LIMIT ?"""
+        if _backend() == "postgres":
+            query += " FOR UPDATE OF o SKIP LOCKED"
+        rows = connection.execute(query, (now, now, limit)).fetchall()
+        claimed = []
+        for row in rows:
+            attempts = int(row["attempts"]) + 1
+            connection.execute(
+                "UPDATE audit_outbox SET attempts = ?, claimed_until = ? WHERE event_id = ?",
+                (attempts, now + lease_seconds, row["event_id"]),
+            )
+            claimed.append({
+                "event_id": row["event_id"],
+                "attempts": attempts,
+                "occurred_at": row["occurred_at"],
+                "event_type": row["event_type"],
+                "license_id": row["license_id"],
+                "installation_id": row["installation_id"],
+                "outcome": row["outcome"],
+                "details": json.loads(row["details_json"]),
+            })
+        connection.commit()
+        return claimed
+
+
+def mark_audit_delivery_succeeded(event_id: int, now: int) -> bool:
+    initialize_database()
+    with _connection() as connection:
+        cursor = connection.execute(
+            """UPDATE audit_outbox
+               SET delivered_at = ?, claimed_until = NULL, last_error = NULL
+               WHERE event_id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL""",
+            (now, event_id),
+        )
+        return cursor.rowcount == 1
+
+
+def mark_audit_delivery_failed(event_id: int, attempts: int, now: int,
+                               error: str, max_attempts: int = 12) -> bool:
+    """Schedule bounded exponential retry, then move exhausted rows to dead letter."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
+    safe_error = str(error).replace("\\n", " ")[:1000]
+    dead_lettered = now if attempts >= max_attempts else None
+    delay = min(2 ** min(max(attempts, 1), 10), 3600)
+    initialize_database()
+    with _connection() as connection:
+        cursor = connection.execute(
+            """UPDATE audit_outbox
+               SET next_attempt_at = ?, claimed_until = NULL,
+                   dead_lettered_at = ?, last_error = ?
+               WHERE event_id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL""",
+            (now + delay, dead_lettered, safe_error, event_id),
+        )
+        return cursor.rowcount == 1
+
+
+def audit_delivery_status():
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            """SELECT COUNT(*) AS pending,
+                      SUM(CASE WHEN dead_lettered_at IS NOT NULL THEN 1 ELSE 0 END) AS dead_lettered,
+                      SUM(CASE WHEN delivered_at IS NOT NULL THEN 1 ELSE 0 END) AS delivered
+               FROM audit_outbox"""
+        ).fetchone()
+        return {
+            "pending": int(row["pending"] or 0) - int(row["dead_lettered"] or 0) - int(row["delivered"] or 0),
+            "dead_lettered": int(row["dead_lettered"] or 0),
+            "delivered": int(row["delivered"] or 0),
+        }
 
 def consume_admin_totp_counter(admin_id: str, counter: int) -> bool:
     """Atomically consume a TOTP step using a conditional upsert on both databases."""
