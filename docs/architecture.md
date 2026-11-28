@@ -51,3 +51,8 @@ The payload is canonicalized JSON and signed using Ed25519. The token is not enc
 - Admin Security: RBAC, MFA, rate limits, and key lifecycle.
 - Bounded offline leases and client SDKs.
 - PostgreSQL migrations and multi-instance deployment hardening.
+
+
+## Offline leases
+
+Offline operation uses a distinct `LGL` token type to prevent confusion with ordinary `LGT` license tokens. The lease is issued only after server-side verification and an existing activation lookup. It is bound to the activation public-key fingerprint and capped by both the requested duration (maximum seven days) and the license expiry. Offline revocation remains delayed until reconnection or lease expiration. See `docs/offline-lease.md`.
