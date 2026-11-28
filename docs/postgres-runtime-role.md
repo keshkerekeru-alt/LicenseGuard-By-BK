@@ -1,0 +1,82 @@
+# PostgreSQL least-privilege runtime role
+
+## Status
+
+**Design only — not applied to the production Supabase project.** The current application is not yet compatible with a restricted runtime role because startup performs DDL and schema grants. Do not create the role and switch `DATABASE_URL` until the application has a separate owner-run migration/bootstrap path and passes the role integration tests.
+
+## Why the current owner connection is unsafe
+
+The current Supabase connection uses the `postgres` role. On this project it has `BYPASSRLS = true`. RLS being enabled on the tables therefore does not provide an effective isolation boundary for requests made through this connection.
+
+There is a second, independent blocker: `initialize_database()` executes `CREATE TABLE`, `ALTER TABLE`, index creation, trigger/function DDL, and schema-migration writes on startup. `initialize_kms_schema()` also creates the `private` schema/table and changes grants. Giving these privileges to the application role would defeat the least-privilege objective.
+
+## Required code separation before provisioning
+
+1. Move PostgreSQL DDL, trigger/function creation, schema changes, and migration-version writes into an explicit owner-run deployment migration/bootstrap command.
+2. Keep the web process startup path read-only with respect to schema: verify connectivity and required schema/version, then fail startup/readiness if the schema is missing or outdated. It must not attempt to repair schema automatically.
+3. Move KMS schema creation and grants into the same owner-run migration. Runtime KMS operations should only read, insert, and update key rows.
+4. Ensure migration execution is not reachable through public API routes and is not run automatically by every Vercel instance.
+5. Apply and verify hardened audit trigger definitions as a migration. Both functions must have a fixed empty search path and schema-qualified object references.
+6. Add a PostgreSQL integration test that connects using the proposed runtime role, executes every application database operation, and proves DDL, role management, cross-schema access, and unauthorized table mutations are denied.
+
+## Runtime role contract
+
+Provision a dedicated login role outside the application, using a unique secret stored only in the deployment secret manager. The role must have:
+
+- `LOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`.
+- No membership in `postgres`, `service_role`, `anon`, or `authenticated`.
+- No ownership of the database, schemas, tables, sequences, functions, or policies.
+- No ability to create schemas, tables, functions, extensions, roles, or publications.
+- Only `CONNECT` on the application database, `USAGE` on the `public` and `private` schemas, and the table/sequence privileges listed below.
+
+The runtime role is a trusted backend identity. It must never be exposed to a browser, client SDK, public environment variable, or untrusted worker.
+
+## Minimum table privileges
+
+The following is a starting privilege matrix derived from the current database access code. It must be confirmed by automated tests after the DDL/runtime split; do not treat it as an executable production migration yet.
+
+| Table | SELECT | INSERT | UPDATE | DELETE | Reason |
+|---|---:|---:|---:|---:|---|
+| `licenses` | Yes | Yes | Yes | No | Issue, inspect, revoke, suspend/reactivate |
+| `activations` | Yes | Yes | Yes | No | Bind, inspect, reactivate, deactivate devices |
+| `activation_challenges` | Yes | Yes | Yes | No | Create, inspect, consume challenges |
+| `admin_totp_uses` | Yes | Yes | Yes | No | Atomic monotonic TOTP counter upsert |
+| `admin_credentials` | Yes | Yes | Yes | No | Read, provision, and revoke admin credentials |
+| `audit_events` | Yes | Yes | No | No | Read and append-only audit events |
+| `audit_outbox` | Yes | Yes | Yes | No | Trigger enqueue and delivery/retry state |
+| `private.licenseguard_kms_keys` | Yes | Yes | Yes | No | List, create, retrieve wrapped keys, and change status |
+| `schema_migrations` | No | No | No | No | Deployment/migration identity only |
+
+The audit identity sequence (currently generated for `audit_events.event_id`) needs only the minimum sequence privilege required for inserts, normally `USAGE`; confirm the exact sequence name from the target database before granting it. Do not grant broad `ALL ON ALL TABLES` or `ALL ON ALL SEQUENCES`.
+
+## RLS policy model
+
+RLS must remain enabled on every exposed `public` table. Once the dedicated backend role exists, policies can target that role explicitly. The policy model is intentionally backend-wide because API authorization is enforced in the application layer:
+
+- For `licenses`, `activations`, `activation_challenges`, `admin_totp_uses`, `admin_credentials`, `audit_outbox`, and `private.licenseguard_kms_keys`, permit the runtime role's required operations with `USING (true)` and `WITH CHECK (true)` as applicable.
+- For `audit_events`, permit only SELECT and INSERT for the runtime role. Keep the existing append-only UPDATE/DELETE triggers as defense in depth.
+- Do not create policies for `anon` or `authenticated`. Revoke their table and schema privileges as well as relying on RLS.
+- Do not add a permissive policy to `schema_migrations`; the runtime role should not access it after migration separation.
+- Keep the KMS schema non-exposed and deny access to `PUBLIC`, `anon`, and `authenticated`.
+
+These policies do not replace API-level role checks, admin MFA, or application input validation. They are a database boundary for a trusted service identity, not an end-user tenancy model.
+
+## Release verification checklist
+
+- [ ] Owner-run migration/bootstrap path is separate from application startup.
+- [ ] Runtime startup performs no DDL, GRANT/REVOKE, schema creation, or migration writes.
+- [ ] Dedicated runtime role is `NOBYPASSRLS`, non-owner, and has no privileged role memberships.
+- [ ] Every application DB operation passes using that role against PostgreSQL.
+- [ ] Runtime role cannot create/alter/drop schemas, tables, functions, triggers, policies, or roles.
+- [ ] Runtime role cannot update/delete audit events or delete KMS key records.
+- [ ] `anon` and `authenticated` cannot access private KMS data or application tables.
+- [ ] RLS and privilege checks are tested from actual role sessions, not mocked connections.
+- [ ] Supabase security advisors are re-run and all applicable findings are reviewed.
+- [ ] A rollback plan exists before changing the production connection string.
+
+## Production-specific findings at last review
+
+- The current `postgres` login has `BYPASSRLS = true`.
+- Ten public tables and two private operational tables had RLS enabled without policies at the last advisor scan. This is fail-closed for ordinary roles, but does not protect against the current owner/BYPASSRLS connection.
+- Two audit trigger functions in the live database were reported with mutable `search_path`. The branch code contains hardened definitions, but the live database has not received that migration.
+- No production role, grants, policies, or connection string were changed as part of this design review.
