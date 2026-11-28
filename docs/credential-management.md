@@ -57,6 +57,52 @@ At startup, LicenseGuard rejects malformed JSON, unsafe key IDs, invalid SHA-256
 
 TOTP codes are single-use per administrator key ID. The same six-digit code cannot be replayed for another privileged request under that key.
 
-## Current limitation
+## Database-backed administrator registry
 
-Credential lifecycle is configuration-managed, not API-managed. LicenseGuard does not yet provide administrator self-service enrollment, database-backed credential state, automatic rotation, or recovery workflows. Those features remain on the engineering roadmap.
+A database-backed registry is available for operational credential lifecycle management. It stores the SHA-256 API-key digest, scoped roles, timestamps, and an encrypted TOTP seed. The raw API key is never stored. The TOTP seed is encrypted with Fernet using `ADMIN_CREDENTIAL_ENCRYPTION_KEY`; keep that key in a secret manager, back it up securely, and never rotate it without a planned re-encryption migration.
+
+Generate the encryption key:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Set `ADMIN_CREDENTIAL_ENCRYPTION_KEY` and retain an environment-managed bootstrap credential with the `admin:manage` role. The bootstrap credential is still read from `ADMIN_API_KEYS_JSON`; it provides the initial authority to manage database credentials. Do not remove the bootstrap path until a separately designed migration and recovery process exists.
+
+### API operations
+
+All routes require an administrator API key, a fresh TOTP code, and the `admin:manage` role:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `POST` | `/v1/admin/credentials` | Create a database-managed credential |
+| `GET` | `/v1/admin/credentials` | List credential metadata and roles |
+| `PATCH` | `/v1/admin/credentials/{key_id}` | Replace a credential's role set |
+| `DELETE` | `/v1/admin/credentials/{key_id}` | Revoke a credential |
+
+Example creation request:
+
+```http
+POST /v1/admin/credentials
+X-Admin-Api-Key: <bootstrap-or-manager-key>
+X-Admin-TOTP: <current-six-digit-code>
+Content-Type: application/json
+
+{
+  "key_id": "support-reader",
+  "roles": ["license:read", "audit:read"]
+}
+```
+
+The create response includes a newly generated API key, TOTP seed, and authenticator provisioning URI. These secrets are returned once only. Transfer and store them securely; the API does not provide a way to retrieve them later. The response is sensitive and must not be copied into tickets, logs, or shared chat.
+
+The registry writes credential creation, role changes, and revocation to the append-only audit log. Revocation and role changes are transactional. The database refuses to remove or revoke the last active database-managed credential with `admin:manage`; create and verify a replacement first.
+
+### Important deployment notes
+
+- SQLite and PostgreSQL schema initialization create the registry table automatically.
+- The Fernet encryption key must remain stable and available to every API instance that authenticates database-managed credentials.
+- Back up the encryption key separately from the database. A database backup without its encryption key cannot authenticate registry credentials.
+- Existing environment-managed credentials continue to work as bootstrap credentials. Database-managed credentials are checked first during authentication.
+- This is not a full administrator identity platform: there is no self-service enrollment, password reset, TOTP recovery, approval workflow, or automatic credential rotation.
+- Before production rollout, run the full SQLite and PostgreSQL CI suite and validate a staged credential creation, authentication, role update, rotation, and revocation procedure.
