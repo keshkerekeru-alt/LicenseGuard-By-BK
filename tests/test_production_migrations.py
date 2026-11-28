@@ -22,6 +22,8 @@ class _ReadOnlySchemaConnection:
         self.policy_exists = True
         self.trigger_count = 3
         self.function_count = 2
+        self.search_path_schemas = ["public"]
+        self.current_schema = "public"
         self.role_values = {
             "rolcanlogin": True, "rolinherit": False, "rolsuper": False,
             "rolcreatedb": False, "rolcreaterole": False,
@@ -51,6 +53,11 @@ class _ReadOnlySchemaConnection:
             return _Result({"granted": True})
         if "pg_policies" in query:
             return _Result({"policy_exists": self.policy_exists})
+        if "current_schema()" in query:
+            return _Result({
+                "current_schema": self.current_schema,
+                "schemas": self.search_path_schemas,
+            })
         if "owns_application_objects" in query:
             return _Result({"owns_application_objects": False})
         if "audit_events" in query and "SELECT n.nspname" in query:
@@ -150,4 +157,11 @@ def test_production_mode_refuses_sqlite_database(monkeypatch):
 
     monkeypatch.setattr(db, "_connection", unexpected_connection)
     with pytest.raises(RuntimeError, match="production_requires_postgresql"):
+        db.initialize_database()
+
+
+def test_production_database_rejects_untrusted_search_path(production_postgres):
+    production_postgres.search_path_schemas = ["public", "attacker_schema"]
+
+    with pytest.raises(RuntimeError, match="database_runtime_search_path_unsafe"):
         db.initialize_database()
