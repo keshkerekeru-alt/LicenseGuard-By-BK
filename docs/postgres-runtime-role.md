@@ -19,6 +19,17 @@ There is a second, independent blocker: `initialize_database()` executes `CREATE
 5. Apply and verify hardened audit trigger definitions as a migration. Both functions must have a fixed empty search path and schema-qualified object references.
 6. Add a PostgreSQL integration test that connects using the proposed runtime role, executes every application database operation, and proves DDL, role management, cross-schema access, and unauthorized table mutations are denied.
 
+## Migration/runtime separation now implemented on the feature branch
+
+The feature branch now has the first code-level separation:
+
+- In `ENVIRONMENT=production`, normal calls to `initialize_database()` verify schema version 5 and required public tables; they do not execute DDL or migration writes.
+- In production, normal `initialize_kms_schema()` calls only verify that `private.licenseguard_kms_keys` exists. They do not create schemas/tables or change grants.
+- An explicit owner-run command is available: `ENVIRONMENT=production python -m app.migrate`. It applies the existing idempotent PostgreSQL bootstrap and KMS table setup. Run it as a controlled deployment step with a migration-owner `DATABASE_URL`, never with the restricted runtime login.
+- Local SQLite and non-production PostgreSQL retain the existing automatic initialization behavior for development and tests.
+
+This is an initial separation, not yet a complete versioned migration framework: the existing bootstrap still uses idempotent DDL and records schema versions 1–5. Before adopting a restricted runtime role, split future schema changes into ordered, reviewed migrations and verify every operation using the actual restricted role. The explicit command has not been run against the production Supabase project.
+
 ## Runtime role contract
 
 Provision a dedicated login role outside the application, using a unique secret stored only in the deployment secret manager. The role must have:
