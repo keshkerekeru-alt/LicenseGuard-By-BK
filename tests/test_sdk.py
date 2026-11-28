@@ -4,6 +4,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.crypto import build_activation_proof_message, verify_installation_proof
+
 sys.path.insert(0, str(Path(__file__).parents[1] / "sdk" / "python"))
 from licenseguard_sdk import InstallationIdentity, LicenseGuardClient, LicenseGuardError
 
@@ -36,6 +38,18 @@ def test_installation_identity_signs_canonical_message():
     identity = InstallationIdentity.generate()
     signature = identity.activation_signature("challenge", "nonce", "license", "installation-123456")
     assert len(signature) > 40
+
+
+def test_sdk_activation_signature_matches_server_protocol():
+    identity = InstallationIdentity.generate()
+    message = build_activation_proof_message(
+        "challenge-id", "nonce-value", "license-jti", "installation-123456"
+    )
+    signature = identity.activation_signature(
+        "challenge-id", "nonce-value", "license-jti", "installation-123456"
+    )
+    assert verify_installation_proof(identity.public_key, signature, message)
+    assert not verify_installation_proof(identity.public_key, signature, message + "tampered")
 
 
 def test_sdk_error_does_not_leak_response_body_or_credentials():
