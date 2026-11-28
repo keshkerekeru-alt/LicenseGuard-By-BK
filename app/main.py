@@ -536,6 +536,14 @@ def change_kms_key_status(
     principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
     if request.status not in {"active", "verify_only", "disabled"}:
         raise HTTPException(status_code=422, detail="Invalid KMS key status")
+    if (
+        key_id == settings.license_signing_kms_key_id.strip()
+        and request.status != "active"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Switch LICENSE_SIGNING_KMS_KEY_ID to another verified key before retiring the active signer",
+        )
     manager = _kms_manager()
     if not manager.set_key_status(key_id, request.status):
         raise HTTPException(status_code=404, detail="KMS key not found")
