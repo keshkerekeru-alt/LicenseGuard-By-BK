@@ -102,6 +102,12 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
     connection.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {}, private TO {}").format(schema_id, role_id)
     )
+    # Pin unqualified application SQL to its own schema and PostgreSQL built-ins.
+    connection.execute(
+        sql.SQL("ALTER ROLE {} SET search_path TO {}, pg_catalog").format(
+            role_id, schema_id
+        )
+    )
     connection.execute(
         sql.SQL("REVOKE ALL ON ALL SEQUENCES IN SCHEMA {} FROM {}").format(
             schema_id, role_id
