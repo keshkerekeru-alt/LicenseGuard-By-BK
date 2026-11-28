@@ -51,6 +51,7 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 - [PostgreSQL deployment notes](docs/postgresql.md)
 - [Backup, restore, and audit export](docs/operations.md)
 - [Monitoring and Prometheus metrics](docs/monitoring.md)
+- [External audit delivery to SIEM](docs/external-audit-delivery.md)
 - [Security policy and vulnerability reporting](SECURITY.md)
 - [Security threat model and residual risks](docs/security-threat-model.md)
 - [Contributing guidelines](CONTRIBUTING.md)
@@ -147,7 +148,7 @@ A synchronous Python client SDK is provided separately from the API server packa
 
 ## Monitoring and metrics
 
-See [monitoring and metrics](docs/monitoring.md) for the optional authenticated Prometheus endpoint and alerting guidance.
+See [monitoring and metrics](docs/monitoring.md) for the optional authenticated Prometheus endpoint and alerting guidance. For signed, retryable SIEM delivery of audit records, see [external audit delivery](docs/external-audit-delivery.md).
 
 ## Development
 
@@ -162,7 +163,7 @@ Implemented capabilities include signed license issuance and verification, TOTP-
 Remaining engineering milestones:
 
 1. Add individual administrator enrollment, credential rotation, revocation, and recovery workflows. The current generator creates scoped credentials but does not manage their lifecycle.
-2. Add reliable external audit delivery to object storage or SIEM with retry, delivery status, and integrity checks.
+2. Validate the external audit webhook forwarder against a staging SIEM, add automated dead-letter replay, and evaluate immutable object-storage archival.
 3. Add repeatable end-to-end integration tests against real AWS KMS test resources; the current CI validates SQLite, PostgreSQL, and Redis, while KMS signing remains untested against a live AWS account.
 4. Add a production deployment reference with TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
 5. Evaluate additional SDKs (.NET, Java, and JavaScript/TypeScript) based on demand.
