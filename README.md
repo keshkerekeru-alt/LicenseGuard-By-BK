@@ -49,12 +49,16 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 - [Signing key management and rotation](docs/signing-key-management.md)
 - [Python SDK usage](docs/python-sdk.md)
 - [PostgreSQL deployment notes](docs/postgresql.md)
-- [Backup, restore, and audit export](docs/operations.md)
+- [Backup, restore, and audit delivery](docs/operations.md)
 - [Monitoring and Prometheus metrics](docs/monitoring.md)
 - [External audit delivery to SIEM](docs/external-audit-delivery.md)
 - [Security policy and vulnerability reporting](SECURITY.md)
 - [Security threat model and residual risks](docs/security-threat-model.md)
 - [Contributing guidelines](CONTRIBUTING.md)
+
+## License
+
+This repository is publicly viewable but proprietary. The [LICENSE](LICENSE) file grants only limited personal, non-commercial evaluation rights. Commercial use, redistribution, modification, and production deployment require prior written permission from the copyright holder. This is not an OSI-approved open-source license.
 
 ## Security model
 
