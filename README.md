@@ -51,6 +51,7 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 - [Backup, restore, and audit export](docs/operations.md)
 - [Monitoring and Prometheus metrics](docs/monitoring.md)
 - [Security policy and vulnerability reporting](SECURITY.md)
+- [Security threat model and residual risks](docs/security-threat-model.md)
 - [Contributing guidelines](CONTRIBUTING.md)
 
 ## Security model
