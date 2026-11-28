@@ -14,7 +14,7 @@ Call `POST /v1/licenses/offline-lease` with the current license token, the insta
 
 ## Client-side offline validation
 
-Use `validate_offline_lease` from `app.crypto` or implement the same checks in the client SDK. The client must:
+Use `validate_offline_lease` from `app.crypto` with the expected issuer and audience arguments, or implement the same checks in the client SDK. The client must:
 
 - Verify the `LGL` signature using the pinned server public key.
 - Check `iss`, `aud`, `iat`, `nbf`, `exp`, and `schema_version`.
