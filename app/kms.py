@@ -24,7 +24,15 @@ def _b64e(value: bytes) -> str:
 
 
 def _b64d(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value.encode("ascii"))
+    """Decode canonical URL-safe base64 and reject malformed persisted data."""
+    try:
+        raw = value.encode("ascii")
+        decoded = base64.b64decode(raw, altchars=b"-_", validate=True)
+        if _b64e(decoded) != value:
+            raise ValueError("non-canonical base64")
+        return decoded
+    except Exception as exc:
+        raise KmsError("Malformed base64-encoded KMS data") from exc
 
 
 def _master_key(encoded: str) -> bytes:
