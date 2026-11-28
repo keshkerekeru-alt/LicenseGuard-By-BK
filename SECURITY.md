@@ -15,12 +15,21 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 7. Offline clients cannot learn about a new revocation until reconnecting; enforce a short offline lease where this matters.
 8. Anti-tamper checks are defense-in-depth and must not replace server-side authorization.
 
-## Known limitations in v0.1
+## Current MVP controls
 
-- No persistent license database or revocation registry yet.
-- No activation endpoint or transactional device-seat enforcement yet.
+- Ed25519 token signing and signature verification.
+- Persistent SQLite license records.
+- Transactional device-seat allocation within a single SQLite database.
+- Server-side revocation state checked during online verification and activation.
+- Admin API-key protection for issue and revoke operations.
+
+## Known limitations
+
+- SQLite is intended for local/single-instance MVP use; production multi-instance deployments should use PostgreSQL and tested transaction/locking semantics.
+- Installation IDs are client-supplied identifiers. Until installation public-key binding is implemented, a determined user may clone or replace an installation ID.
 - Admin authentication is a single API key, not production RBAC/MFA.
-- No built-in rate limiting, audit log persistence, KMS integration, or key rotation.
-- Verification relies on the client/server clock for time claims.
+- No built-in rate limiting, audit log persistence, KMS/HSM integration, key rotation, or bounded offline lease.
+- Verification relies on server-side clock for online API checks; offline clients need a separately designed lease and clock-rollback strategy.
+- Tests have been added but must be run in a provisioned Python environment before release.
 
-Do not deploy this starter as a production DRM service until these controls are implemented and independently reviewed.
+Do not deploy this starter as a production DRM service until these controls are implemented, tested, and independently reviewed.
