@@ -30,6 +30,24 @@ The feature branch now has the first code-level separation:
 
 This is an initial separation, not yet a complete versioned migration framework: the existing bootstrap still uses idempotent DDL and records schema versions 1–5. Before adopting a restricted runtime role, split future schema changes into ordered, reviewed migrations and verify every operation using the actual restricted role. The explicit command has not been run against the production Supabase project.
 
+## Runtime role provisioning utility
+
+The feature branch includes `app.db_role.provision_runtime_role()` and the controlled wrapper `scripts/provision_runtime_role.py`. The utility:
+
+- Requires an already-created login role; it never creates the role or sets its password.
+- Refuses roles that are superusers, can create databases/roles, inherit memberships, replicate, bypass RLS, or own the application objects.
+- Revokes excess privileges from the runtime role, then grants only the required database connection, schema usage, table DML, and audit identity sequence access.
+- Enables RLS and creates role-scoped policies, including SELECT-only access to `schema_migrations` and SELECT/INSERT-only access to `audit_events`.
+- Removes table privileges for Supabase `anon` and `authenticated` on these LicenseGuard tables. It intentionally does not alter Supabase `service_role`; keep that role's credentials private and do not use it as the LicenseGuard application login.
+
+After creating the login role securely in the Supabase control plane, run this utility from a controlled environment with the migration-owner `DATABASE_URL` and the role name in `LICENSEGUARD_RUNTIME_DB_ROLE`:
+
+```bash
+ENVIRONMENT=production LICENSEGUARD_RUNTIME_DB_ROLE=licenseguard_runtime python scripts/provision_runtime_role.py
+```
+
+This command has not been run against the production project. The PostgreSQL CI integration test now exercises this exact provisioner against a temporary login role and an isolated schema.
+
 ## Runtime role contract
 
 Provision a dedicated login role outside the application, using a unique secret stored only in the deployment secret manager. The role must have:
