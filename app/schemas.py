@@ -56,6 +56,20 @@ class ActivateDeviceResponse(BaseModel):
     activation_id: str | None = None
 
 
+class OfflineLeaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=16_384)
+    installation_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+    lease_seconds: int = Field(default=86_400, ge=300, le=604_800)
+
+
+class OfflineLeaseResponse(BaseModel):
+    lease: str
+    lease_id: str
+    expires_at: int
+    lease_seconds: int
+
+
 class AuditEventsResponse(BaseModel):
     events: list[dict]
     next_before_event_id: int | None = None
