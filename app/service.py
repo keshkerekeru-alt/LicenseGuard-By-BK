@@ -100,6 +100,8 @@ def verify_license(token: str, expected_product_id: str | None = None) -> tuple[
             return False, "license_not_registered", None
         if record["revoked_at"] is not None:
             return False, "revoked", None
+        if record.get("suspended_at") is not None:
+            return False, "suspended", None
         if record["product_id"] != claims["product_id"] or record["expires_at"] != claims["exp"]:
             return False, "license_record_mismatch", None
         return True, "valid", claims
