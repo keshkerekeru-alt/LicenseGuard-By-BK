@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     license_signing_private_key: str = ""
     license_verify_public_key: str = ""
     max_license_ttl_seconds: int = 31_536_000
-    database_path: str = ".licenseguard.sqlite3"
+    database_path: str = ".licenseguard.sqlite3"\n    database_url: str = ""
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
     rate_limit_max_clients: int = 10000
