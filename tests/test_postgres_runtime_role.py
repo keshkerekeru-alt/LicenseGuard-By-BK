@@ -20,7 +20,6 @@ def restricted_runtime(monkeypatch):
     suffix = uuid.uuid4().hex[:12]
     schema = "lg_runtime_" + suffix
     role = "lg_runtime_" + suffix
-    policy = "lg_runtime_policy_" + suffix
     password = uuid.uuid4().hex + uuid.uuid4().hex
     runtime_dsn = make_conninfo(
         base_dsn, user=role, password=password, options=f"-c search_path={schema}"
@@ -38,10 +37,6 @@ def restricted_runtime(monkeypatch):
     db.initialize_database(force_migrate=True)
     db.initialize_kms_schema(force_migrate=True)
 
-    tables = (
-        "licenses", "activations", "activation_challenges", "admin_totp_uses",
-        "admin_credentials", "audit_events", "audit_outbox", "schema_migrations",
-    )
     with psycopg.connect(base_dsn, autocommit=True) as admin:
         admin.execute(
             sql.SQL(
@@ -49,75 +44,11 @@ def restricted_runtime(monkeypatch):
                 "NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
             ).format(sql.Identifier(role), sql.Literal(password))
         )
-        admin.execute(
-            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
-                sql.Identifier(admin.info.dbname), sql.Identifier(role)
-            )
-        )
-        admin.execute(
-            sql.SQL("GRANT USAGE ON SCHEMA {}, private TO {}").format(
-                sql.Identifier(schema), sql.Identifier(role)
-            )
-        )
 
-        for table in tables:
-            admin.execute(
-                sql.SQL("ALTER TABLE {}.{} ENABLE ROW LEVEL SECURITY").format(
-                    sql.Identifier(schema), sql.Identifier(table)
-                )
-            )
-            if table == "schema_migrations":
-                admin.execute(
-                    sql.SQL("GRANT SELECT ON TABLE {}.{} TO {}").format(
-                        sql.Identifier(schema), sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
-                admin.execute(
-                    sql.SQL("CREATE POLICY {} ON {}.{} FOR SELECT TO {} USING (true)").format(
-                        sql.Identifier(policy + "_migrations"),
-                        sql.Identifier(schema), sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
-            elif table == "audit_events":
-                admin.execute(
-                    sql.SQL("GRANT SELECT, INSERT ON TABLE {}.{} TO {}").format(
-                        sql.Identifier(schema), sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
-                admin.execute(
-                    sql.SQL("CREATE POLICY {} ON {}.{} FOR ALL TO {} USING (true) WITH CHECK (true)").format(
-                        sql.Identifier(policy + "_audit"),
-                        sql.Identifier(schema), sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
-            else:
-                admin.execute(
-                    sql.SQL("GRANT SELECT, INSERT, UPDATE ON TABLE {}.{} TO {}").format(
-                        sql.Identifier(schema), sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
-                admin.execute(
-                    sql.SQL("CREATE POLICY {} ON {}.{} FOR ALL TO {} USING (true) WITH CHECK (true)").format(
-                        sql.Identifier(policy + "_" + table),
-                        sql.Identifier(schema), sql.Identifier(table), sql.Identifier(role)
-                    )
-                )
+    from app.db_role import provision_runtime_role
 
-        admin.execute(
-            sql.SQL("GRANT USAGE ON SEQUENCE {}.audit_events_event_id_seq TO {}").format(
-                sql.Identifier(schema), sql.Identifier(role)
-            )
-        )
-        admin.execute(
-            sql.SQL("GRANT SELECT, INSERT, UPDATE ON TABLE private.licenseguard_kms_keys TO {}").format(
-                sql.Identifier(role)
-            )
-        )
-        admin.execute(
-            sql.SQL("CREATE POLICY {} ON private.licenseguard_kms_keys FOR ALL TO {} USING (true) WITH CHECK (true)").format(
-                sql.Identifier(policy + "_kms"), sql.Identifier(role)
-            )
-        )
+    with psycopg.connect(base_dsn) as admin:
+        provision_runtime_role(admin, role, app_schema=schema)
 
     monkeypatch.setattr(settings, "database_url", runtime_dsn)
     monkeypatch.setattr(settings, "environment", "production")
@@ -143,7 +74,7 @@ def restricted_runtime(monkeypatch):
                 )
             admin.execute(
                 sql.SQL("DROP POLICY IF EXISTS {} ON private.licenseguard_kms_keys").format(
-                    sql.Identifier(policy + "_kms")
+                    sql.Identifier("licenseguard_runtime_kms_access")
                 )
             )
             admin.execute(
