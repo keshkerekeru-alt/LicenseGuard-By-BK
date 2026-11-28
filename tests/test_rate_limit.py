@@ -29,7 +29,8 @@ def _request(middleware, path="/v1/licenses/verify", ip="192.0.2.10"):
         "client": (ip, 12345),
         "server": ("testserver", 80),
     }
-    asyncio.run(middleware(app)(scope, receive, send))
+    middleware.app = app
+    asyncio.run(middleware(scope, receive, send))
     return sent
 
 
