@@ -479,7 +479,7 @@ def activate_device(license_id: str, installation_id: str, now: int):
 
 
 
-def deactivate_device(license_id: str, installation_id: str, now: int):
+def deactivate_device(license_id: str, installation_id: str, now: int, admin_id: str | None = None):
     """Release a device seat while retaining a revocation tombstone for auditability."""
     initialize_database()
     with _connection() as connection:
@@ -500,6 +500,17 @@ def deactivate_device(license_id: str, installation_id: str, now: int):
             """UPDATE activations SET revoked_at = ?
                WHERE license_id = ? AND installation_id = ? AND revoked_at IS NULL""",
             (now, license_id, installation_id),
+        )
+        details = json.dumps(
+            {"activation_id": row["activation_id"], "admin_id": admin_id},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        connection.execute(
+            """INSERT INTO audit_events
+               (occurred_at, event_type, license_id, installation_id, outcome, details_json)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (now, "device.deactivated", license_id, license_id, "success", details),
         )
         connection.commit()
         return True, "deactivated", row["activation_id"]
