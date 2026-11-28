@@ -881,7 +881,8 @@ def update_admin_credential_roles(key_id: str, roles: list[str], now: int, updat
             connection.rollback()
             return False, "revoked"
         old_roles = json.loads(row["roles_json"])
-        if "admin:manage" in old_roles and "admin:manage" not in new_roles:
+        if (("admin:manage" in old_roles or "*" in old_roles)
+                and "admin:manage" not in new_roles and "*" not in new_roles):
             remaining = connection.execute(
                 """SELECT COUNT(*) AS n FROM admin_credentials
                    WHERE revoked_at IS NULL AND key_id <> ?
