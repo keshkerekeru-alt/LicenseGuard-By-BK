@@ -501,6 +501,8 @@ def _verify_postgres_schema(connection):
 
 def initialize_database(force_migrate: bool = False):
     """Prepare local/dev schemas; production runtime only verifies owner-run migrations."""
+    if settings.environment.strip().lower() in {"production", "prod"} and _backend() != "postgres":
+        raise RuntimeError("production_requires_postgresql")
     target = _target_key()
     if target in _initialized_targets and not force_migrate:
         return
