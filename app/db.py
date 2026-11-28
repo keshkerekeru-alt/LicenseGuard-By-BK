@@ -443,6 +443,14 @@ def activate_device(license_id: str, installation_id: str, now: int):
             (license_id, installation_id),
         ).fetchone()
         if existing:
+            if existing["revoked_at"] is not None:
+                active_count = connection.execute(
+                    "SELECT COUNT(*) AS n FROM activations WHERE license_id = ? AND revoked_at IS NULL",
+                    (license_id,),
+                ).fetchone()["n"]
+                if active_count >= license_row["max_devices"]:
+                    connection.rollback()
+                    return False, "device_limit_reached", None
             connection.execute(
                 """UPDATE activations
                    SET last_seen_at = ?, revoked_at = NULL,
