@@ -1,4 +1,5 @@
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -41,20 +42,34 @@ def initialize_database():
                 activation_id TEXT PRIMARY KEY,
                 license_id TEXT NOT NULL REFERENCES licenses(license_id),
                 installation_id TEXT NOT NULL,
+                public_key TEXT,
                 activated_at INTEGER NOT NULL,
                 last_seen_at INTEGER NOT NULL,
                 UNIQUE (license_id, installation_id)
             );
+            CREATE TABLE IF NOT EXISTS activation_challenges (
+                challenge_id TEXT PRIMARY KEY,
+                license_id TEXT NOT NULL REFERENCES licenses(license_id),
+                installation_id TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                consumed_at INTEGER
+            );
             CREATE INDEX IF NOT EXISTS idx_activations_license
                 ON activations(license_id);
+            CREATE INDEX IF NOT EXISTS idx_challenges_expiry
+                ON activation_challenges(expires_at);
             """
         )
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(activations)")}
+        if "public_key" not in columns:
+            connection.execute("ALTER TABLE activations ADD COLUMN public_key TEXT")
 
 
 def store_license(license_id: str, product_id: str, subject: str,
                   issued_at: int, expires_at: int, max_devices: int):
     initialize_database()
-    with _connect() as connection:
+    with _connection() as connection:
         connection.execute(
             """INSERT INTO licenses
                (license_id, product_id, subject, issued_at, expires_at, max_devices)
@@ -65,7 +80,7 @@ def store_license(license_id: str, product_id: str, subject: str,
 
 def get_license_status(license_id: str):
     initialize_database()
-    with _connect() as connection:
+    with _connection() as connection:
         row = connection.execute(
             """SELECT license_id, product_id, subject, issued_at, expires_at,
                       max_devices, revoked_at
@@ -75,10 +90,50 @@ def get_license_status(license_id: str):
         return dict(row) if row else None
 
 
-def activate_device(license_id: str, installation_id: str, now: int):
+def create_activation_challenge(license_id: str, installation_id: str,
+                                challenge_id: str, nonce: str, now: int,
+                                ttl_seconds: int = 120):
     initialize_database()
-    with _connect() as connection:
+    with _connection() as connection:
+        license_row = connection.execute(
+            "SELECT revoked_at, expires_at FROM licenses WHERE license_id = ?",
+            (license_id,),
+        ).fetchone()
+        if license_row is None:
+            return False, "license_not_found"
+        if license_row["revoked_at"] is not None:
+            return False, "revoked"
+        if license_row["expires_at"] <= now:
+            return False, "expired"
+        connection.execute(
+            """INSERT INTO activation_challenges
+               (challenge_id, license_id, installation_id, nonce, expires_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (challenge_id, license_id, installation_id, nonce, now + ttl_seconds),
+        )
+        return True, "created"
+
+
+def bind_device(license_id: str, installation_id: str, public_key: str,
+                challenge_id: str, now: int):
+    initialize_database()
+    with _connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
+        challenge = connection.execute(
+            """SELECT license_id, installation_id, expires_at, consumed_at
+               FROM activation_challenges WHERE challenge_id = ?""",
+            (challenge_id,),
+        ).fetchone()
+        if challenge is None or challenge["license_id"] != license_id or challenge["installation_id"] != installation_id:
+            connection.rollback()
+            return False, "challenge_not_found", None
+        if challenge["consumed_at"] is not None:
+            connection.rollback()
+            return False, "challenge_already_used", None
+        if challenge["expires_at"] <= now:
+            connection.rollback()
+            return False, "challenge_expired", None
+
         license_row = connection.execute(
             "SELECT max_devices, revoked_at, expires_at FROM licenses WHERE license_id = ?",
             (license_id,),
@@ -94,18 +149,25 @@ def activate_device(license_id: str, installation_id: str, now: int):
             return False, "expired", None
 
         existing = connection.execute(
-            """SELECT activation_id FROM activations
+            """SELECT activation_id, public_key FROM activations
                WHERE license_id = ? AND installation_id = ?""",
             (license_id, installation_id),
         ).fetchone()
         if existing:
+            if existing["public_key"] and existing["public_key"] != public_key:
+                connection.rollback()
+                return False, "installation_key_mismatch", None
             connection.execute(
-                """UPDATE activations SET last_seen_at = ?
+                """UPDATE activations SET public_key = ?, last_seen_at = ?
                    WHERE license_id = ? AND installation_id = ?""",
-                (now, license_id, installation_id),
+                (public_key, now, license_id, installation_id),
+            )
+            connection.execute(
+                "UPDATE activation_challenges SET consumed_at = ? WHERE challenge_id = ?",
+                (now, challenge_id),
             )
             connection.commit()
-            return True, "already_activated", existing["activation_id"]
+            return True, "already_bound", existing["activation_id"]
 
         count = connection.execute(
             "SELECT COUNT(*) AS n FROM activations WHERE license_id = ?",
@@ -115,7 +177,50 @@ def activate_device(license_id: str, installation_id: str, now: int):
             connection.rollback()
             return False, "device_limit_reached", None
 
-        import uuid
+        activation_id = str(uuid.uuid4())
+        connection.execute(
+            """INSERT INTO activations
+               (activation_id, license_id, installation_id, public_key, activated_at, last_seen_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (activation_id, license_id, installation_id, public_key, now, now),
+        )
+        connection.execute(
+            "UPDATE activation_challenges SET consumed_at = ? WHERE challenge_id = ?",
+            (now, challenge_id),
+        )
+        connection.commit()
+        return True, "activated_and_bound", activation_id
+
+
+def activate_device(license_id: str, installation_id: str, now: int):
+    """Legacy helper retained for database-level seat tests; API uses bind_device."""
+    initialize_database()
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        license_row = connection.execute(
+            "SELECT max_devices, revoked_at, expires_at FROM licenses WHERE license_id = ?",
+            (license_id,),
+        ).fetchone()
+        if license_row is None or license_row["revoked_at"] is not None or license_row["expires_at"] <= now:
+            connection.rollback()
+            return False, "license_not_available", None
+        existing = connection.execute(
+            "SELECT activation_id FROM activations WHERE license_id = ? AND installation_id = ?",
+            (license_id, installation_id),
+        ).fetchone()
+        if existing:
+            connection.execute(
+                "UPDATE activations SET last_seen_at = ? WHERE license_id = ? AND installation_id = ?",
+                (now, license_id, installation_id),
+            )
+            connection.commit()
+            return True, "already_activated", existing["activation_id"]
+        count = connection.execute(
+            "SELECT COUNT(*) AS n FROM activations WHERE license_id = ?", (license_id,)
+        ).fetchone()["n"]
+        if count >= license_row["max_devices"]:
+            connection.rollback()
+            return False, "device_limit_reached", None
         activation_id = str(uuid.uuid4())
         connection.execute(
             """INSERT INTO activations
@@ -129,7 +234,7 @@ def activate_device(license_id: str, installation_id: str, now: int):
 
 def revoke_license(license_id: str, now: int):
     initialize_database()
-    with _connect() as connection:
+    with _connection() as connection:
         cursor = connection.execute(
             """UPDATE licenses SET revoked_at = COALESCE(revoked_at, ?)
                WHERE license_id = ?""",
