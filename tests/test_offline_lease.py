@@ -36,13 +36,13 @@ def test_offline_lease_signature_expiry_and_device_binding():
     }
     token = sign_offline_lease(claims, signing_key)
     valid, reason, returned = validate_offline_lease(
-        token, "install-id-00000001", public_b64, signing_key.public_key(), now=150
+        token, "install-id-00000001", public_b64, signing_key.public_key(), "https://licenseguard.example", "licenseguard-client", now=150
     )
     assert valid and reason == "valid"
     assert returned["license_jti"] == "license-1"
 
     assert validate_offline_lease(
-        token, "another-install-00001", public_b64, signing_key.public_key(), now=150
+        token, "another-install-00001", public_b64, signing_key.public_key(), "https://licenseguard.example", "licenseguard-client", now=150
     )[1] == "installation_mismatch"
     assert validate_offline_lease(
         token, "install-id-00000001", _b64url(Ed25519PrivateKey.generate().public_key().public_bytes(
@@ -51,10 +51,10 @@ def test_offline_lease_signature_expiry_and_device_binding():
         )), signing_key.public_key(), now=150
     )[1] == "installation_key_mismatch"
     assert validate_offline_lease(
-        token, "install-id-00000001", public_b64, signing_key.public_key(), now=200
+        token, "install-id-00000001", public_b64, signing_key.public_key(), "https://licenseguard.example", "licenseguard-client", now=200
     )[1] == "expired"
     assert validate_offline_lease(
-        token + "tamper", "install-id-00000001", public_b64, signing_key.public_key(), now=150
+        token + "tamper", "install-id-00000001", public_b64, signing_key.public_key(), "https://licenseguard.example", "licenseguard-client", now=150
     )[1] == "invalid_signature_or_token"
 
 
