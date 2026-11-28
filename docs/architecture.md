@@ -42,7 +42,7 @@ The payload is canonicalized JSON and signed using Ed25519. The token is not enc
 - License Issuer: Ed25519-signed license issuance; private key remains server-side.
 - Verification: validates signature, required claims, issuer/audience, expiry, product, and matching persisted license record.
 - Activation Manager: transactional SQLite seat allocation; short-lived single-use challenges; Ed25519 proof of installation-key possession; immutable public-key binding per license installation.
-- Revocation Manager: admin-protected revocation timestamp; online verification and activation reject revoked licenses.
+- License Lifecycle Manager: server-side suspension/reactivation metadata, permanent revocation, searchable administrator listing, and atomic audit records; online verification and activation reject suspended or revoked licenses.
 - Signing Key Manager: key-ID-aware signing and verification; optional AWS KMS Ed25519 signing and multi-key verification ring for staged key rotation.
 
 ## Planned components
