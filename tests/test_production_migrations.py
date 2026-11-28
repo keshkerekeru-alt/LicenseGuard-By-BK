@@ -138,3 +138,16 @@ def test_production_database_rejects_unhardened_audit_functions(production_postg
 
     with pytest.raises(RuntimeError, match="database_audit_functions_unsafe"):
         db.initialize_database()
+
+
+def test_production_mode_refuses_sqlite_database(monkeypatch):
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "database_url", "")
+    monkeypatch.setattr(db, "_backend", lambda: "sqlite")
+
+    def unexpected_connection():
+        raise AssertionError("Production must reject SQLite before opening a connection")
+
+    monkeypatch.setattr(db, "_connection", unexpected_connection)
+    with pytest.raises(RuntimeError, match="production_requires_postgresql"):
+        db.initialize_database()
