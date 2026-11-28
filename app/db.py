@@ -141,6 +141,11 @@ def _initialize_sqlite(connection):
             BEGIN SELECT RAISE(ABORT, 'audit_events are append-only'); END;
         """
     )
+    license_columns = {row["name"] for row in connection.execute("PRAGMA table_info(licenses)")}
+    if "suspended_at" not in license_columns:
+        connection.execute("ALTER TABLE licenses ADD COLUMN suspended_at INTEGER")
+    if "suspension_reason" not in license_columns:
+        connection.execute("ALTER TABLE licenses ADD COLUMN suspension_reason TEXT")
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(activations)")}
     if "public_key" not in columns:
         connection.execute("ALTER TABLE activations ADD COLUMN public_key TEXT")
@@ -156,6 +161,10 @@ def _initialize_sqlite(connection):
     connection.execute(
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
         (2,),
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
+        (3,),
     )
 
 
@@ -196,7 +205,12 @@ def _initialize_postgres(connection):
         "CREATE INDEX IF NOT EXISTS idx_audit_events_time ON audit_events(occurred_at DESC, event_id DESC)",
         "ALTER TABLE activations ADD COLUMN IF NOT EXISTS public_key TEXT",
         "ALTER TABLE activations ADD COLUMN IF NOT EXISTS revoked_at BIGINT",
+        "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspended_at BIGINT",
+        "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspension_reason TEXT",
         "CREATE INDEX IF NOT EXISTS idx_activations_license_status ON activations(license_id, revoked_at)",
+        """INSERT INTO schema_migrations(version, applied_at)
+           VALUES (3, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT(version) DO NOTHING""",
         """INSERT INTO schema_migrations(version, applied_at)
            VALUES (2, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
@@ -288,7 +302,7 @@ def get_license_status(license_id: str):
     with _connection() as connection:
         row = connection.execute(
             """SELECT license_id, product_id, subject, issued_at, expires_at,
-                      max_devices, revoked_at
+                      max_devices, revoked_at, suspended_at, suspension_reason
                FROM licenses WHERE license_id = ?""",
             (license_id,),
         ).fetchone()
@@ -301,13 +315,15 @@ def create_activation_challenge(license_id: str, installation_id: str,
     initialize_database()
     with _connection() as connection:
         license_row = connection.execute(
-            "SELECT revoked_at, expires_at FROM licenses WHERE license_id = ?",
+            "SELECT revoked_at, suspended_at, expires_at FROM licenses WHERE license_id = ?",
             (license_id,),
         ).fetchone()
         if license_row is None:
             return False, "license_not_found"
         if license_row["revoked_at"] is not None:
             return False, "revoked"
+        if license_row["suspended_at"] is not None:
+            return False, "suspended"
         if license_row["expires_at"] <= now:
             return False, "expired"
         connection.execute(
@@ -352,7 +368,7 @@ def bind_device(license_id: str, installation_id: str, public_key: str,
             return False, "challenge_expired", None
 
         license_row = connection.execute(
-            "SELECT max_devices, revoked_at, expires_at FROM licenses WHERE license_id = ?",
+            "SELECT max_devices, revoked_at, suspended_at, expires_at FROM licenses WHERE license_id = ?",
             (license_id,),
         ).fetchone()
         if license_row is None:
@@ -361,6 +377,9 @@ def bind_device(license_id: str, installation_id: str, public_key: str,
         if license_row["revoked_at"] is not None:
             connection.rollback()
             return False, "revoked", None
+        if license_row["suspended_at"] is not None:
+            connection.rollback()
+            return False, "suspended", None
         if license_row["expires_at"] <= now:
             connection.rollback()
             return False, "expired", None
@@ -426,7 +445,7 @@ def activate_device(license_id: str, installation_id: str, now: int):
         _begin_write(connection)
         _lock_license_row(connection, license_id)
         license_row = connection.execute(
-            "SELECT max_devices, revoked_at, expires_at FROM licenses WHERE license_id = ?",
+            "SELECT max_devices, revoked_at, suspended_at, expires_at FROM licenses WHERE license_id = ?",
             (license_id,),
         ).fetchone()
         if license_row is None:
@@ -435,6 +454,9 @@ def activate_device(license_id: str, installation_id: str, now: int):
         if license_row["revoked_at"] is not None:
             connection.rollback()
             return False, "revoked", None
+        if license_row["suspended_at"] is not None:
+            connection.rollback()
+            return False, "suspended", None
         if license_row["expires_at"] <= now:
             connection.rollback()
             return False, "expired", None
@@ -528,6 +550,96 @@ def list_license_devices(license_id: str):
         ).fetchall()
         return [dict(row) for row in rows]
 
+def list_licenses(limit: int = 50, before_issued_at: int | None = None,
+                 before_license_id: str | None = None, query: str | None = None):
+    """List licenses using a stable descending (issued_at, license_id) cursor."""
+    initialize_database()
+    if (before_issued_at is None) != (before_license_id is None):
+        raise ValueError("Both cursor fields must be supplied together")
+    sql = """SELECT license_id, product_id, subject, issued_at, expires_at,
+                    max_devices, revoked_at, suspended_at, suspension_reason
+             FROM licenses"""
+    clauses = []
+    params = []
+    if query:
+        clauses.append("(license_id LIKE ? OR product_id LIKE ? OR subject LIKE ?)")
+        needle = f"%{query[:128]}%"
+        params.extend((needle, needle, needle))
+    if before_issued_at is not None:
+        clauses.append("(issued_at < ? OR (issued_at = ? AND license_id < ?))")
+        params.extend((before_issued_at, before_issued_at, before_license_id))
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    sql += " ORDER BY issued_at DESC, license_id DESC LIMIT ?"
+    params.append(limit + 1)
+    import time
+    now = int(time.time())
+    with _connection() as connection:
+        rows = [dict(row) for row in connection.execute(sql, tuple(params)).fetchall()]
+    for row in rows:
+        row["status"] = (
+            "revoked" if row["revoked_at"] is not None else
+            "suspended" if row["suspended_at"] is not None else
+            "expired" if row["expires_at"] <= now else "active"
+        )
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = None
+    if has_more and rows:
+        next_cursor = {"before_issued_at": rows[-1]["issued_at"],
+                       "before_license_id": rows[-1]["license_id"]}
+    return rows, next_cursor
+
+
+def set_license_suspension(license_id: str, suspended: bool, now: int,
+                           admin_id: str, reason: str | None = None):
+    """Change server-side license status and append its audit event atomically."""
+    initialize_database()
+    with _connection() as connection:
+        _begin_write(connection)
+        _lock_license_row(connection, license_id)
+        row = connection.execute(
+            "SELECT revoked_at, suspended_at FROM licenses WHERE license_id = ?",
+            (license_id,),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return False, "license_not_found"
+        if row["revoked_at"] is not None:
+            connection.rollback()
+            return False, "revoked"
+        if suspended and row["suspended_at"] is not None:
+            connection.rollback()
+            return False, "already_suspended"
+        if not suspended and row["suspended_at"] is None:
+            connection.rollback()
+            return False, "not_suspended"
+        if suspended:
+            clean_reason = (reason or "").strip()[:500] or None
+            connection.execute(
+                "UPDATE licenses SET suspended_at = ?, suspension_reason = ? WHERE license_id = ?",
+                (now, clean_reason, license_id),
+            )
+            event_type = "license.suspended"
+            details = {"admin_id": admin_id, "reason": clean_reason}
+        else:
+            connection.execute(
+                "UPDATE licenses SET suspended_at = NULL, suspension_reason = NULL WHERE license_id = ?",
+                (license_id,),
+            )
+            event_type = "license.reactivated"
+            details = {"admin_id": admin_id}
+        connection.execute(
+            """INSERT INTO audit_events
+               (occurred_at, event_type, license_id, outcome, details_json)
+               VALUES (?, ?, ?, 'success', ?)""",
+            (now, event_type, license_id,
+             json.dumps(details, sort_keys=True, separators=(",", ":"))),
+        )
+        connection.commit()
+        return True, "suspended" if suspended else "reactivated"
+
+
 def revoke_license(license_id: str, now: int):
     initialize_database()
     with _connection() as connection:
@@ -613,11 +725,12 @@ def get_activation_for_lease(license_id: str, installation_id: str):
     initialize_database()
     with _connection() as connection:
         row = connection.execute(
-            """SELECT a.public_key, l.product_id, l.revoked_at, l.expires_at
+            """SELECT a.public_key, l.product_id, l.revoked_at, l.suspended_at, l.expires_at
                FROM activations AS a
                JOIN licenses AS l ON l.license_id = a.license_id
                WHERE a.license_id = ? AND a.installation_id = ?
-                 AND a.revoked_at IS NULL""",
+                 AND a.revoked_at IS NULL
+                 AND l.suspended_at IS NULL""",
             (license_id, installation_id),
         ).fetchone()
         return dict(row) if row else None
