@@ -17,13 +17,15 @@ from .schemas import (
     VerifyLicenseRequest,
     VerifyLicenseResponse,
     AuditEventsResponse,
-    OfflineLeaseRequest,\n    OfflineLeaseResponse,
+    OfflineLeaseRequest,
+    OfflineLeaseResponse,
 )
 from .service import issue_license, verify_license, issue_offline_lease
 from .rate_limit import InMemoryRateLimitMiddleware
-from .admin_auth import authenticate_admin, _configured_keys\nfrom .service import _signer, _verification_keys
+from .admin_auth import authenticate_admin, _configured_keys
+from .service import _signer, _verification_keys
 
-app = FastAPI(title=settings.app_name, version="0.9.0", description="Ed25519-backed software license service")
+app = FastAPI(title=settings.app_name, version="1.0.0", description="Ed25519-backed software license service")
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     requests=settings.rate_limit_requests,
@@ -130,12 +132,30 @@ def validate_production_configuration() -> None:
         raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 
 
+app.add_middleware(RequestBodyLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+app.add_middleware(SecurityHeadersMiddleware, hsts_enabled=settings.hsts_enabled)
+
+
 @app.on_event("startup")
 def enforce_production_configuration():
     validate_production_configuration()
-\n\n@app.get("/health")
+
+
+@app.get("/health")
 def health():
-    return {"status": "ok", "service": settings.app_name}\n\n\n@app.get("/ready")\ndef readiness():\n    try:\n        db.check_database_connection()\n        _verification_keys()\n        if settings.environment.strip().lower() in {"production", "prod"}:\n            _signer()\n        return {"status": "ready"}\n    except Exception as exc:\n        raise HTTPException(status_code=503, detail="Service not ready") from exc
+    return {"status": "ok", "service": settings.app_name}
+
+
+@app.get("/ready")
+def readiness():
+    try:
+        db.check_database_connection()
+        _verification_keys()
+        if settings.environment.strip().lower() in {"production", "prod"}:
+            _signer()
+        return {"status": "ready"}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Service not ready") from exc
 
 
 @app.post("/v1/licenses/issue", response_model=IssueLicenseResponse)
@@ -208,9 +228,13 @@ def activate(request: ActivateDeviceRequest):
             return ActivateDeviceResponse(activated=False, reason="challenge_expired")
 
         message = (
-            "LicenseGuard activation v1\n"
-            f"{request.challenge_id}\n{challenge['nonce']}\n"
-            f"{claims['jti']}\n{request.installation_id}"
+            "LicenseGuard activation v1
+"
+            f"{request.challenge_id}
+{challenge['nonce']}
+"
+            f"{claims['jti']}
+{request.installation_id}"
         )
         if not verify_installation_proof(request.public_key, request.signature, message):
             db.record_audit_event(
