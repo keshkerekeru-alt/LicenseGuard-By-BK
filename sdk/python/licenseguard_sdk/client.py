@@ -38,7 +38,7 @@ class InstallationIdentity:
         self, challenge_id: str, nonce: str, license_id: str, installation_id: str
     ) -> str:
         key = Ed25519PrivateKey.from_private_bytes(self.private_key)
-        message = "\\n".join((
+        message = "\n".join((
             "LicenseGuard activation v1",
             challenge_id,
             nonce,
