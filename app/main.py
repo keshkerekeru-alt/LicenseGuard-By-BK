@@ -186,6 +186,97 @@ async def readiness():
         raise HTTPException(status_code=503, detail="Service not ready") from exc
 
 
+@app.get("/v1/licenses")
+def list_licenses(
+    limit: int = 50,
+    before_issued_at: int | None = None,
+    before_license_id: str | None = None,
+    q: str | None = None,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    authenticate_admin(x_admin_api_key, "license:read", x_admin_totp)
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 100")
+    if q is not None and len(q) > 128:
+        raise HTTPException(status_code=422, detail="q must be at most 128 characters")
+    if (before_issued_at is None) != (before_license_id is None):
+        raise HTTPException(status_code=422, detail="Both cursor fields are required together")
+    try:
+        licenses, next_cursor = db.list_licenses(
+            limit, before_issued_at, before_license_id, q
+        )
+        return {"licenses": licenses, "next_cursor": next_cursor}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="License list unavailable") from exc
+
+
+@app.get("/v1/licenses/{license_id}")
+def get_license(license_id: str, x_admin_api_key: str = Header(default=""),
+                 x_admin_totp: str = Header(default="")):
+    authenticate_admin(x_admin_api_key, "license:read", x_admin_totp)
+    try:
+        record = db.get_license_status(license_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="License not found")
+        now = int(time.time())
+        status = (
+            "revoked" if record["revoked_at"] is not None else
+            "suspended" if record["suspended_at"] is not None else
+            "expired" if record["expires_at"] <= now else "active"
+        )
+        return {**record, "status": status}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="License details unavailable") from exc
+
+
+@app.post("/v1/licenses/{license_id}/suspend")
+def suspend_license(license_id: str, reason: str | None = None,
+                    x_admin_api_key: str = Header(default=""),
+                    x_admin_totp: str = Header(default="")):
+    principal = authenticate_admin(x_admin_api_key, "license:suspend", x_admin_totp)
+    if reason is not None and len(reason) > 500:
+        raise HTTPException(status_code=422, detail="reason must be at most 500 characters")
+    try:
+        success, status = db.set_license_suspension(
+            license_id, True, int(time.time()), principal.key_id, reason
+        )
+        if status == "license_not_found":
+            raise HTTPException(status_code=404, detail="License not found")
+        if status == "revoked":
+            raise HTTPException(status_code=409, detail="Revoked licenses cannot be suspended")
+        if status == "already_suspended":
+            raise HTTPException(status_code=409, detail="License is already suspended")
+        return {"suspended": success, "license_id": license_id, "status": status}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="License suspension unavailable") from exc
+
+
+@app.post("/v1/licenses/{license_id}/reactivate")
+def reactivate_license(license_id: str, x_admin_api_key: str = Header(default=""),
+                       x_admin_totp: str = Header(default="")):
+    principal = authenticate_admin(x_admin_api_key, "license:suspend", x_admin_totp)
+    try:
+        success, status = db.set_license_suspension(
+            license_id, False, int(time.time()), principal.key_id
+        )
+        if status == "license_not_found":
+            raise HTTPException(status_code=404, detail="License not found")
+        if status == "revoked":
+            raise HTTPException(status_code=409, detail="Revoked licenses cannot be reactivated")
+        if status == "not_suspended":
+            raise HTTPException(status_code=409, detail="License is not suspended")
+        return {"reactivated": success, "license_id": license_id, "status": status}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="License reactivation unavailable") from exc
+
+
 @app.post("/v1/licenses/issue", response_model=IssueLicenseResponse)
 def issue(request: IssueLicenseRequest, x_admin_api_key: str = Header(default=""), x_admin_totp: str = Header(default="")):
     principal = authenticate_admin(x_admin_api_key, "license:issue", x_admin_totp)
