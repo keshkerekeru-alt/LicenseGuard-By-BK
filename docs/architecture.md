@@ -41,12 +41,12 @@ The payload is canonicalized JSON and signed using Ed25519. The token is not enc
 
 - License Issuer: Ed25519-signed license issuance; private key remains server-side.
 - Verification: validates signature, required claims, issuer/audience, expiry, product, and matching persisted license record.
-- Activation Manager: transactional SQLite seat allocation; repeat activation of the same installation is idempotent.
+- Activation Manager: transactional SQLite seat allocation; short-lived single-use challenges; Ed25519 proof of installation-key possession; immutable public-key binding per license installation.
 - Revocation Manager: admin-protected revocation timestamp; online verification and activation reject revoked licenses.
 
 ## Planned components
 
-- Bind activations to installation-generated public keys and add authenticated deactivation.
+- Add authenticated deactivation and recovery flow; challenge-based public-key binding is now implemented.
 - Audit Manager: append-only security events with secret redaction.
 - Admin Security: RBAC, MFA, rate limits, and key lifecycle.
 - Bounded offline leases and client SDKs.
