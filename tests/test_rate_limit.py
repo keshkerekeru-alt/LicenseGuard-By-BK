@@ -78,6 +78,6 @@ def test_production_rate_limit_fails_closed_when_redis_is_unavailable(monkeypatc
         fail_closed=True,
     )
     monkeypatch.setattr(middleware, "_check_redis", unavailable)
-    response = _request(middleware)[0]
-    assert response["status"] == 503
-    assert b"Rate limit service unavailable" in response["body"]
+    messages = _request(middleware)
+    assert messages[0]["status"] == 503
+    assert b"Rate limit service unavailable" in messages[1]["body"]
