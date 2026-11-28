@@ -21,7 +21,7 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Optional AWS KMS Ed25519 signing adapter; local PEM signing remains available for development.
 - Persistent SQLite license records.
 - Transactional device-seat allocation within a single SQLite database.
-- Server-side revocation state checked during online verification and activation.
+- Server-side suspension and revocation state checked during online verification, activation, and new offline-lease issuance.\n- Role-scoped administrator API keys for license listing, inspection, suspension/reactivation, device management, issuance, revocation, and audit reading; lifecycle state changes append audit events transactionally.
 - Role-scoped administrator API keys for license issuance, revocation, and audit reading.
 - TOTP MFA is required for every privileged administrator API request, including legacy single-key mode; accepted TOTP time steps are stored to prevent replay.
 - Fixed-window rate limiting on `/v1/*` API paths, with HTTP 429 responses.
@@ -43,7 +43,7 @@ Set `ENVIRONMENT=production` only after configuring PostgreSQL, Redis, AWS KMS E
 - Administrator RBAC is currently role-scoped API keys, not individual user accounts or managed sessions. TOTP shared secrets are configured through environment variables; protect them in a secret manager, keep them separate from API keys, and provision recovery procedures.
 - Without `RATE_LIMIT_REDIS_URL`, rate limiting is process-local and resets on restart. With Redis configured, counters are shared across instances. If Redis becomes unavailable, each process falls back to its own bounded in-memory counters, so global enforcement is temporarily weakened. The limiter ignores forwarded IP headers by design; only trust client IP headers behind a proxy that strips and rewrites them.
 - Audit events are stored in the same SQLite database and are not tamper-proof against database-owner access; export them to separately controlled storage.
-- No individual administrator accounts/session management, automatic scheduled KMS key creation/rotation, or authenticated device deactivation/recovery. KMS provisioning, IAM policy, and key retirement remain operator responsibilities. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
+- No individual administrator accounts/session management or automatic scheduled KMS key creation/rotation. KMS provisioning, IAM policy, and key retirement remain operator responsibilities. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
 - Verification relies on server-side clock for online API checks; offline clients need a separately designed lease and clock-rollback strategy.
 - Automated tests run through GitHub Actions; a successful CI run is required for each release.
 
