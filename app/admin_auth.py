@@ -13,7 +13,7 @@ from .config import settings
 from . import db
 
 
-ADMIN_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\\Z")
+ADMIN_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z")
 
 ALLOWED_ADMIN_ROLES = {
     "license:issue",
