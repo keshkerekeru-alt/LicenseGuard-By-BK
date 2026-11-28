@@ -150,3 +150,21 @@ def test_production_configuration_rejects_invalid_self_hosted_kms_master_key(mon
     monkeypatch.setattr(settings, "licenseguard_kms_master_key", "not-valid-base64")
     with pytest.raises(RuntimeError, match="LICENSEGUARD_KMS_MASTER_KEY"):
         validate_production_configuration()
+
+def test_production_configuration_rejects_multiple_signing_backends(monkeypatch):
+    _configure_valid_production_base(monkeypatch)
+    monkeypatch.setattr(settings, "aws_kms_key_id", "arn:aws:kms:eu-central-1:123:key/test")
+    monkeypatch.setattr(settings, "aws_region", "eu-central-1")
+    with pytest.raises(RuntimeError, match="only one signing backend"):
+        validate_production_configuration()
+
+
+def test_production_configuration_requires_complete_aws_backend(monkeypatch):
+    _configure_valid_production_base(monkeypatch)
+    monkeypatch.setattr(settings, "license_signing_kms_key_id", "")
+    monkeypatch.setattr(settings, "licenseguard_kms_master_key", "")
+    monkeypatch.setattr(settings, "aws_kms_key_id", "arn:aws:kms:eu-central-1:123:key/test")
+    monkeypatch.setattr(settings, "aws_region", "")
+    monkeypatch.setattr(settings, "license_signing_private_key", "")
+    with pytest.raises(RuntimeError, match="AWS_KMS_KEY_ID and AWS_REGION"):
+        validate_production_configuration()
