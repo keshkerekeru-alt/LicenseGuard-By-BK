@@ -7,7 +7,8 @@ This project is under active development. Until the first versioned release is p
 ## Unreleased
 
 - Added a one-time scoped administrator credential generator for API keys, SHA-256 digests, and TOTP enrollment.
-- Hardened administrator configuration parsing to reject unknown/empty/duplicate roles and invalid key IDs before authorization.
+- Hardened administrator configuration parsing to reject unknown/empty/duplicate roles, unsafe key IDs, duplicate API-key digests, and oversized API-key inputs before authorization.
+- Added administrator credential rotation and revocation procedures, including rolling-deployment guidance and explicit documentation of the current configuration-managed limitation.
 - Repaired README formatting and aligned the roadmap with implemented license lifecycle features.
 - Added CI verification that the standalone Python SDK installs and imports as a package.
 
