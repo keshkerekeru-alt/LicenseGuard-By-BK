@@ -62,8 +62,7 @@ def restore_backup(database_url: str, backup: Path, confirmed: bool = False):
     args, env = connection_args(database_url)
     subprocess.run(
         ["pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl",
-         "--dbname", args[args.index("--dbname") + 1], *args[:args.index("--dbname")],
-         str(backup)],
+         *args, str(backup)],
         env=env, check=True,
     )
     return {"restored_file": backup.name, "sha256": manifest["sha256"],
