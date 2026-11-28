@@ -4,6 +4,7 @@ import time
 import uuid
 
 from fastapi import FastAPI, Header, HTTPException, Response
+from pydantic import BaseModel
 from redis.asyncio import Redis
 
 from . import db
@@ -24,11 +25,29 @@ from .schemas import (
 )
 from .service import issue_license, verify_license, issue_offline_lease
 from .rate_limit import InMemoryRateLimitMiddleware
-from .admin_auth import authenticate_admin, _configured_keys
+from .admin_auth import authenticate_admin, _configured_keys, ALLOWED_ADMIN_ROLES, ADMIN_KEY_ID_PATTERN
 from .service import _signer, _verification_keys
 from .metrics import MetricsMiddleware, metrics_authorized, registry
 
 app = FastAPI(title=settings.app_name, version="1.1.0", description="Ed25519-backed software license service")
+
+class AdminCredentialCreateRequest(BaseModel):
+    key_id: str
+    roles: list[str]
+
+
+class AdminCredentialRolesRequest(BaseModel):
+    roles: list[str]
+
+
+def _validate_admin_roles(roles):
+    if (not isinstance(roles, list) or not roles
+            or any(not isinstance(role, str) or role not in ALLOWED_ADMIN_ROLES for role in roles)
+            or len(set(roles)) != len(roles)
+            or ("*" in roles and len(roles) != 1)):
+        raise HTTPException(status_code=422, detail="Invalid administrator role set")
+    return roles
+
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     requests=settings.rate_limit_requests,
