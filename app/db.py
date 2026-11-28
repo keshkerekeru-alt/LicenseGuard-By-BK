@@ -540,3 +540,40 @@ def check_database_connection() -> None:
     """Open a fresh connection and execute a minimal readiness query."""
     with _connection() as connection:
         connection.execute("SELECT 1").fetchone()
+
+
+def max_audit_event_id() -> int:
+    """Return a stable high-water mark for a bounded audit export."""
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute("SELECT COALESCE(MAX(event_id), 0) AS n FROM audit_events").fetchone()
+        return int(row["n"])
+
+
+def list_audit_events_after(after_event_id: int, through_event_id: int,
+                            limit: int = 1000):
+    """Read immutable audit events in ascending order up to a fixed high-water mark."""
+    if limit < 1 or limit > 10000:
+        raise ValueError("limit must be between 1 and 10000")
+    initialize_database()
+    with _connection() as connection:
+        rows = connection.execute(
+            """SELECT event_id, occurred_at, event_type, license_id,
+                      installation_id, outcome, details_json
+               FROM audit_events
+               WHERE event_id > ? AND event_id <= ?
+               ORDER BY event_id ASC LIMIT ?""",
+            (after_event_id, through_event_id, limit),
+        ).fetchall()
+        return [
+            {
+                "event_id": row["event_id"],
+                "occurred_at": row["occurred_at"],
+                "event_type": row["event_type"],
+                "license_id": row["license_id"],
+                "installation_id": row["installation_id"],
+                "outcome": row["outcome"],
+                "details": json.loads(row["details_json"]),
+            }
+            for row in rows
+        ]
