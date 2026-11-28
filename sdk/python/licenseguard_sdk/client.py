@@ -189,6 +189,59 @@ class LicenseGuardClient:
             json={"token": token, "installation_id": installation_id, "lease_seconds": lease_seconds},
         )
 
+    def list_licenses(
+        self, *, limit: int = 50, q: str | None = None,
+        before_issued_at: int | None = None, before_license_id: str | None = None,
+        admin_api_key: str, admin_totp: str,
+    ) -> dict[str, Any]:
+        from urllib.parse import urlencode
+
+        params: dict[str, Any] = {"limit": limit}
+        if q is not None:
+            params["q"] = q
+        if before_issued_at is not None:
+            params["before_issued_at"] = before_issued_at
+        if before_license_id is not None:
+            params["before_license_id"] = before_license_id
+        return self._request(
+            "GET", f"/v1/licenses?{urlencode(params)}",
+            admin_api_key=admin_api_key, admin_totp=admin_totp,
+        )
+
+    def get_license(
+        self, license_id: str, *, admin_api_key: str, admin_totp: str
+    ) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        return self._request(
+            "GET", f"/v1/licenses/{quote(license_id, safe='')}",
+            admin_api_key=admin_api_key, admin_totp=admin_totp,
+        )
+
+    def suspend_license(
+        self, license_id: str, *, reason: str | None = None,
+        admin_api_key: str, admin_totp: str,
+    ) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        path = f"/v1/licenses/{quote(license_id, safe='')}/suspend"
+        if reason is not None:
+            from urllib.parse import urlencode
+            path += "?" + urlencode({"reason": reason})
+        return self._request(
+            "POST", path, admin_api_key=admin_api_key, admin_totp=admin_totp,
+        )
+
+    def reactivate_license(
+        self, license_id: str, *, admin_api_key: str, admin_totp: str
+    ) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        return self._request(
+            "POST", f"/v1/licenses/{quote(license_id, safe='')}/reactivate",
+            admin_api_key=admin_api_key, admin_totp=admin_totp,
+        )
+
     def list_devices(
         self, license_id: str, *, admin_api_key: str, admin_totp: str
     ) -> dict[str, Any]:
