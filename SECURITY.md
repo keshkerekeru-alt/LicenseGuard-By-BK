@@ -23,16 +23,16 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Server-side revocation state checked during online verification and activation.
 - Role-scoped administrator API keys for license issuance, revocation, and audit reading.
 - TOTP MFA is required for every privileged administrator API request, including legacy single-key mode; accepted TOTP time steps are stored to prevent replay.
-- Process-local fixed-window rate limiting on `/v1/*` API paths, with bounded client tracking and HTTP 429 responses.
+- Fixed-window rate limiting on `/v1/*` API paths, with HTTP 429 responses. Optional Redis uses an atomic Lua script to share counters across workers and instances; a bounded process-local fallback is used if Redis is unavailable.
 
 ## Known limitations
 
 - SQLite is intended for local/single-instance MVP use; production multi-instance deployments should use PostgreSQL and tested transaction/locking semantics.
 - Device activations are now bound to installation-generated Ed25519 public keys using short-lived, single-use challenges. This proves possession of the private key, but it is not hardware-backed attestation and cannot stop a fully compromised client from invoking or extracting its key.
 - Administrator RBAC is currently role-scoped API keys, not individual user accounts or managed sessions. TOTP shared secrets are configured through environment variables; protect them in a secret manager, keep them separate from API keys, and provision recovery procedures.
-- The built-in rate limiter is in-memory and process-local; it resets on restart and does not coordinate across workers/instances. Production deployments need a trusted shared limiter (reverse proxy or Redis). It ignores forwarded IP headers by design.
+- Without `RATE_LIMIT_REDIS_URL`, rate limiting is process-local and resets on restart. With Redis configured, counters are shared across instances. If Redis becomes unavailable, each process falls back to its own bounded in-memory counters, so global enforcement is temporarily weakened. The limiter ignores forwarded IP headers by design; only trust client IP headers behind a proxy that strips and rewrites them.
 - Audit events are stored in the same SQLite database and are not tamper-proof against database-owner access; export them to separately controlled storage.
-- No individual administrator accounts/session management, KMS/HSM integration, key rotation, bounded offline lease, or authenticated device deactivation/recovery. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
+- No individual administrator accounts/session management, built-in KMS/HSM integration, key rotation, or authenticated device deactivation/recovery. TOTP is a second factor but does not replace phishing-resistant hardware-backed authentication for high-assurance deployments.
 - Verification relies on server-side clock for online API checks; offline clients need a separately designed lease and clock-rollback strategy.
 - Automated tests run through GitHub Actions; a successful CI run is required for each release.
 
