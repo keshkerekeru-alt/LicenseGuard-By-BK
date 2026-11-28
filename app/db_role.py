@@ -46,6 +46,10 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
     if memberships:
         raise RuntimeError("runtime_role_must_not_inherit_role_memberships")
 
+    if connection.autocommit:
+        raise RuntimeError("runtime_role_provisioning_requires_transaction")
+    connection.execute("SELECT pg_advisory_xact_lock(724193020)")
+
     ownership = connection.execute(
         """SELECT EXISTS (
              SELECT 1 FROM pg_class c
