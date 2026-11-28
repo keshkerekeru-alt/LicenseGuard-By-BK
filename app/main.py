@@ -16,6 +16,7 @@ from .schemas import (
     IssueLicenseResponse,
     VerifyLicenseRequest,
     VerifyLicenseResponse,
+    AuditEventsResponse,
 )
 from .service import issue_license, verify_license
 
@@ -37,6 +38,10 @@ def issue(request: IssueLicenseRequest, x_admin_api_key: str = Header(default=""
     require_admin(x_admin_api_key)
     try:
         token, token_id, expires_at = issue_license(request)
+        db.record_audit_event(
+            "license.issued", "success", int(time.time()), license_id=token_id,
+            details={"product_id": request.product_id, "max_devices": request.max_devices},
+        )
         return IssueLicenseResponse(token=token, token_id=token_id, expires_at=expires_at)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -65,6 +70,10 @@ def activation_challenge(request: ActivationChallengeRequest):
         )
         if not created:
             raise HTTPException(status_code=403, detail=create_reason)
+        db.record_audit_event(
+            "activation.challenge_created", "success", now,
+            license_id=claims["jti"], installation_id=request.installation_id,
+        )
         return ActivationChallengeResponse(
             challenge_id=challenge_id, nonce=nonce, expires_in_seconds=120
         )
@@ -95,11 +104,22 @@ def activate(request: ActivateDeviceRequest):
             f"{claims['jti']}\n{request.installation_id}"
         )
         if not verify_installation_proof(request.public_key, request.signature, message):
+            db.record_audit_event(
+                "activation.failed", "rejected", int(time.time()),
+                license_id=claims["jti"], installation_id=request.installation_id,
+                details={"reason": "invalid_installation_proof"},
+            )
             return ActivateDeviceResponse(activated=False, reason="invalid_installation_proof")
 
         activated, activation_reason, activation_id = db.bind_device(
             claims["jti"], request.installation_id, request.public_key,
             request.challenge_id, int(time.time())
+        )
+        db.record_audit_event(
+            "activation.completed" if activated else "activation.failed",
+            "success" if activated else "rejected", int(time.time()),
+            license_id=claims["jti"], installation_id=request.installation_id,
+            details={"reason": activation_reason},
         )
         return ActivateDeviceResponse(
             activated=activated, reason=activation_reason, activation_id=activation_id
@@ -116,8 +136,31 @@ def revoke(license_id: str, x_admin_api_key: str = Header(default="")):
     try:
         if not db.revoke_license(license_id, int(time.time())):
             raise HTTPException(status_code=404, detail="License not found")
+        db.record_audit_event(
+            "license.revoked", "success", int(time.time()), license_id=license_id
+        )
         return {"revoked": True, "license_id": license_id}
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Revocation service unavailable") from exc
+
+
+
+@app.get("/v1/admin/audit-events", response_model=AuditEventsResponse)
+def audit_events(
+    limit: int = 100,
+    before_event_id: int | None = None,
+    x_admin_api_key: str = Header(default=""),
+):
+    require_admin(x_admin_api_key)
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    if before_event_id is not None and before_event_id < 1:
+        raise HTTPException(status_code=422, detail="before_event_id must be positive")
+    try:
+        events = db.list_audit_events(limit, before_event_id)
+        next_cursor = events[-1]["event_id"] if len(events) == limit else None
+        return AuditEventsResponse(events=events, next_before_event_id=next_cursor)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Audit log unavailable") from exc
