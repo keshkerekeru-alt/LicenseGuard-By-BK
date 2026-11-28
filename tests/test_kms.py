@@ -28,8 +28,10 @@ def memory_vault(monkeypatch):
         for row in records.values()
     ])
 
-    def set_status(key_id, status, retired_at=None):
+    def set_status(key_id, status, retired_at=None, expected_status=None):
         if key_id not in records:
+            return False
+        if expected_status is not None and records[key_id]["status"] != expected_status:
             return False
         records[key_id]["status"] = status
         records[key_id]["retired_at"] = retired_at
@@ -104,3 +106,14 @@ def test_sqlite_vault_persists_only_wrapped_key_material(monkeypatch, tmp_path):
     assert b"persisted vault test" not in record["wrapped_private_key"].encode()
     ciphertext = manager.encrypt(key_id, b"persisted vault test")
     assert manager.decrypt(key_id, ciphertext) == b"persisted vault test"
+
+
+def test_retired_kms_keys_cannot_be_reactivated(memory_vault):
+    manager = vault()
+    key_id = manager.create_signing_key()
+    assert manager.set_key_status(key_id, "verify_only")
+    with pytest.raises(kms.KmsError):
+        manager.set_key_status(key_id, "active")
+    assert manager.set_key_status(key_id, "disabled")
+    with pytest.raises(kms.KmsError):
+        manager.set_key_status(key_id, "active")
