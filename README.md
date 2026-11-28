@@ -39,7 +39,8 @@ API docs: http://127.0.0.1:8000/docs
 
 ## API
 
-- `GET /health` — liveness check (does not test dependencies)\n- `GET /ready` — readiness check (database and verification-key configuration; production also checks signing-key availability)
+- `GET /health` — liveness check (does not test dependencies)
+- `GET /ready` — readiness check (database and verification-key configuration; production also checks signing-key availability)
 - `POST /v1/licenses/issue` — issue a signed license (requires `license:issue` role and both `X-Admin-API-Key` and `X-Admin-TOTP` headers)
 - `POST /v1/licenses/verify` — verify signature, claims, database record, and revocation status
 - `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
@@ -73,7 +74,11 @@ The returned license token is a bearer credential. Do not expose it in logs or s
 
 See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. For production signing, use the AWS KMS adapter or an equivalent managed HSM integration, use HTTPS, rotate credentials, and use PostgreSQL with row-level activation locks for multi-instance deployment. Follow [Signing key management and rotation](docs/signing-key-management.md) to retain old verification keys until all dependent tokens and offline leases expire. See [PostgreSQL deployment notes](docs/postgresql.md). Redis-backed rate limiting is recommended for multi-worker or multi-instance deployments. During Redis outages, the local fallback is per-process and counters can diverge between instances. The app deliberately ignores `X-Forwarded-For`; only trust client IP headers when a known proxy strips and rewrites them.
 
-## Production configuration\n\nSet `ENVIRONMENT=production` to enable fail-closed startup validation. Production requires PostgreSQL (`DATABASE_URL`), shared Redis rate limiting (`RATE_LIMIT_REDIS_URL`), AWS KMS signing (`AWS_KMS_KEY_ID`), a verification keyring (`LICENSE_VERIFY_KEYS_JSON`), and at least one scoped administrator in `ADMIN_API_KEYS_JSON` with TOTP. The `/ready` endpoint performs a database query and validates the verification keyring; in production it also loads and checks the active signing key against the configured key ID. Keep `/health` for liveness probes and `/ready` for readiness probes. `MAX_REQUEST_BODY_BYTES` defaults to 1 MiB. `HSTS_ENABLED` defaults to false and should be enabled only behind correctly configured HTTPS termination.\n\n## Development
+## Production configuration
+
+Set `ENVIRONMENT=production` to enable fail-closed startup validation. Production requires PostgreSQL (`DATABASE_URL`), shared Redis rate limiting (`RATE_LIMIT_REDIS_URL`), AWS KMS signing (`AWS_KMS_KEY_ID`), a verification keyring (`LICENSE_VERIFY_KEYS_JSON`), and at least one scoped administrator in `ADMIN_API_KEYS_JSON` with TOTP. The `/ready` endpoint performs a database query and validates the verification keyring; in production it also loads and checks the active signing key against the configured key ID. Keep `/health` for liveness probes and `/ready` for readiness probes. `MAX_REQUEST_BODY_BYTES` defaults to 1 MiB. `HSTS_ENABLED` defaults to false and should be enabled only behind correctly configured HTTPS termination.
+
+## Development
 
 ```bash
 pytest
