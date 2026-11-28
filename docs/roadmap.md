@@ -16,12 +16,11 @@ This roadmap describes the direction of the project. It is not a promise of rele
 
 ## Next engineering priorities
 
-1. **License lifecycle management** — administrative listing and inspection, server-side suspension/reactivation, and renewal design that preserves signed-token integrity.
-2. **Administrator lifecycle** — safe administrator enrollment, credential rotation, and recovery procedures.
-3. **External audit delivery** — durable delivery to object storage or SIEM with retry, delivery state, and integrity verification.
-4. **Integration validation** — repeatable end-to-end tests with real PostgreSQL, Redis, and AWS KMS test resources.
-5. **Deployment reference** — container/deployment examples, TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
-6. **Additional SDKs** — evaluate .NET, Java, and JavaScript/TypeScript client libraries based on demand.
+1. **Administrator lifecycle** — individual administrator enrollment, credential rotation, revocation, and recovery. The current helper generates scoped credentials but does not manage their lifecycle.
+2. **External audit delivery** — durable delivery to object storage or SIEM with retry, delivery state, and integrity verification.
+3. **Integration validation** — repeatable end-to-end tests against real AWS KMS test resources. SQLite, PostgreSQL, and Redis are covered in CI; live AWS KMS signing is not.
+4. **Deployment reference** — container/deployment examples, TLS termination, secrets management, migrations, backup scheduling, and disaster-recovery exercises.
+5. **Additional SDKs** — evaluate .NET, Java, and JavaScript/TypeScript client libraries based on demand.
 
 ## Security principles
 
