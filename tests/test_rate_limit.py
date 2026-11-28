@@ -63,3 +63,21 @@ def test_non_api_paths_are_not_rate_limited():
     )
     assert _request(middleware, path="/health")[0]["status"] == 204
     assert _request(middleware, path="/health")[0]["status"] == 204
+
+
+
+def test_production_rate_limit_fails_closed_when_redis_is_unavailable(monkeypatch):
+    async def unavailable(_client_ip):
+        raise ConnectionError("redis unavailable")
+
+    middleware = InMemoryRateLimitMiddleware(
+        app=None,
+        requests=10,
+        window_seconds=30,
+        redis_url="redis://localhost:6379/0",
+        fail_closed=True,
+    )
+    monkeypatch.setattr(middleware, "_check_redis", unavailable)
+    response = _request(middleware)[0]
+    assert response["status"] == 503
+    assert b"Rate limit service unavailable" in response["body"]
