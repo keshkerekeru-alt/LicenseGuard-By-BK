@@ -8,8 +8,8 @@ Secure software-license issuance, verification, device activation, and revocatio
 - Client applications receive only the public verification key.
 - Signed claims include issuer, audience, subject, token ID, validity window, product, features, device limit, and schema version.
 - Issuance and revocation require the administrative API key.
-- License records and device activations are persisted in SQLite for this MVP.
-- Activation seat allocation uses a SQLite write transaction to prevent concurrent requests from exceeding the device limit.
+- License records and device activations use SQLite by default; set `DATABASE_URL` to use PostgreSQL for production and multi-instance deployments.
+- Activation seat allocation uses `BEGIN IMMEDIATE` on SQLite and a PostgreSQL `SELECT ... FOR UPDATE` lock on the parent license row to prevent concurrent requests from exceeding the device limit.
 - Online verification checks the server-side license record and revocation state.
 - This is a starter implementation, not unbreakable DRM. Offline revocation cannot take effect until a client reconnects or its offline lease expires.
 
@@ -25,7 +25,7 @@ cp .env.example .env
 python scripts/generate_keys.py
 ```
 
-Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. For initial setup, generate an MFA secret with `python scripts/generate_admin_totp.py`, add it as `ADMIN_TOTP_SECRET`, and set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, roles (`license:issue`, `license:revoke`, `audit:read`, or `*`), and a unique Base32 `totp_secret` per administrator key. When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key and `ADMIN_TOTP_SECRET` are ignored. Keep all secrets in a secret manager; never commit them. The SQLite database path defaults to `.licenseguard.sqlite3`.
+Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. For initial setup, generate an MFA secret with `python scripts/generate_admin_totp.py`, add it as `ADMIN_TOTP_SECRET`, and set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, roles (`license:issue`, `license:revoke`, `audit:read`, or `*`), and a unique Base32 `totp_secret` per administrator key. When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key and `ADMIN_TOTP_SECRET` are ignored. Keep all secrets in a secret manager; never commit them. The SQLite database path defaults to `.licenseguard.sqlite3`. Set `DATABASE_URL` to a PostgreSQL URI to switch backends.
 
 Run:
 
@@ -68,7 +68,7 @@ The returned license token is a bearer credential. Do not expose it in logs or s
 
 ## Configuration
 
-See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. Also load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, and use PostgreSQL with appropriate transaction isolation/locking for multi-instance deployment. The built-in in-memory rate limiter is process-local and resets on restart; for multi-worker or multi-instance production deployments, enforce shared limits at a trusted reverse proxy or with Redis. The app deliberately ignores `X-Forwarded-For`; only trust client IP headers when a known proxy strips and rewrites them.
+See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. Also load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, and use PostgreSQL with row-level activation locks for multi-instance deployment. See [PostgreSQL deployment notes](docs/postgresql.md). The built-in in-memory rate limiter is process-local and resets on restart; for multi-worker or multi-instance production deployments, enforce shared limits at a trusted reverse proxy or with Redis. The app deliberately ignores `X-Forwarded-For`; only trust client IP headers when a known proxy strips and rewrites them.
 
 ## Development
 
@@ -80,7 +80,7 @@ pytest
 
 1. Add individual administrator accounts/session management and move audit logs to separately controlled storage.
 2. Add bounded offline leases and client SDK examples.
-3. Add key rotation, PostgreSQL migrations, operational monitoring, and deployment hardening.
+3. Add key rotation, operational monitoring, and deployment hardening.
 4. Add packaging and layered tamper-resistance guidance.
 
 Only use this software to protect software and systems you own or are authorized to administer.
