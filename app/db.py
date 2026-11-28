@@ -345,22 +345,158 @@ def _initialize_postgres(connection):
 
 
 def _verify_postgres_schema(connection):
-    """Verify an owner-run migration has prepared the schema; never mutate it."""
+    """Verify a restricted, RLS-protected runtime schema without mutating it."""
     row = connection.execute(
         "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
     ).fetchone()
     version = int(row["version"] if isinstance(row, dict) else row[0])
     if version < 5:
         raise RuntimeError("database_schema_not_migrated")
+
+    role = connection.execute(
+        """SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb,
+                  rolcreaterole, rolreplication, rolbypassrls
+           FROM pg_roles WHERE rolname = current_user"""
+    ).fetchone()
+    if role is None:
+        raise RuntimeError("database_runtime_role_unavailable")
+    role_values = (
+        [role[name] for name in (
+            "rolcanlogin", "rolinherit", "rolsuper", "rolcreatedb",
+            "rolcreaterole", "rolreplication", "rolbypassrls",
+        )]
+        if isinstance(role, dict) else list(role)
+    )
+    if role_values != [True, False, False, False, False, False, False]:
+        raise RuntimeError("database_runtime_role_unsafe")
+
+    memberships = connection.execute(
+        """SELECT EXISTS (
+             SELECT 1 FROM pg_auth_members
+             WHERE member = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+           ) AS has_memberships"""
+    ).fetchone()
+    has_memberships = memberships["has_memberships"] if isinstance(memberships, dict) else memberships[0]
+    if has_memberships:
+        raise RuntimeError("database_runtime_role_has_memberships")
+
+    ddl = connection.execute(
+        """SELECT EXISTS (
+                 SELECT 1 FROM pg_namespace
+                 WHERE has_schema_privilege(current_user, nspname, 'CREATE')
+               ) OR has_database_privilege(current_user, current_database(), 'CREATE')
+               AS has_ddl_privileges"""
+    ).fetchone()
+    has_ddl = ddl["has_ddl_privileges"] if isinstance(ddl, dict) else ddl[0]
+    if has_ddl:
+        raise RuntimeError("database_runtime_role_has_ddl_privileges")
+
     required = (
         "licenses", "activations", "activation_challenges", "admin_totp_uses",
-        "admin_credentials", "audit_events", "audit_outbox",
+        "admin_credentials", "audit_events", "audit_outbox", "schema_migrations",
     )
+    schema_names = set()
     for table in required:
-        found = connection.execute("SELECT to_regclass(?) AS object_name", (table,)).fetchone()
-        value = found["object_name"] if isinstance(found, dict) else found[0]
-        if value is None:
+        found = connection.execute(
+            """SELECT n.nspname, c.relname, c.relrowsecurity,
+                      c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                        AS owned_by_runtime
+               FROM pg_class c
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE c.oid = to_regclass(?)""",
+            (table,),
+        ).fetchone()
+        if found is None:
             raise RuntimeError("database_schema_incomplete")
+        schema_name = found["nspname"] if isinstance(found, dict) else found[0]
+        rls_enabled = found["relrowsecurity"] if isinstance(found, dict) else found[2]
+        owned_by_runtime = found["owned_by_runtime"] if isinstance(found, dict) else found[3]
+        if not rls_enabled or owned_by_runtime:
+            raise RuntimeError("database_rls_or_ownership_invalid")
+        schema_names.add(schema_name)
+
+        if table == "schema_migrations":
+            required_privileges = ("SELECT",)
+            required_policies = ("SELECT",)
+        elif table == "audit_events":
+            required_privileges = ("SELECT", "INSERT")
+            required_policies = ("SELECT", "INSERT")
+        else:
+            required_privileges = ("SELECT", "INSERT", "UPDATE")
+            required_policies = ("ALL",)
+
+        for privilege in required_privileges:
+            granted = connection.execute(
+                "SELECT has_table_privilege(current_user, to_regclass(?), ?) AS granted",
+                (table, privilege),
+            ).fetchone()
+            value = granted["granted"] if isinstance(granted, dict) else granted[0]
+            if not value:
+                raise RuntimeError("database_runtime_table_privileges_incomplete")
+
+        for command in required_policies:
+            policy = connection.execute(
+                """SELECT EXISTS (
+                     SELECT 1 FROM pg_policies
+                     WHERE schemaname = ? AND tablename = ?
+                       AND current_user::name = ANY(roles)
+                       AND cmd IN (?, 'ALL')
+                   ) AS policy_exists""",
+                (schema_name, table, command),
+            ).fetchone()
+            value = policy["policy_exists"] if isinstance(policy, dict) else policy[0]
+            if not value:
+                raise RuntimeError("database_runtime_rls_policy_missing")
+
+    ownership = connection.execute(
+        """SELECT EXISTS (
+             SELECT 1 FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND n.nspname = ANY(?)
+           ) OR EXISTS (
+             SELECT 1 FROM pg_namespace n
+             WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND n.nspname = ANY(?)
+           ) OR EXISTS (
+             SELECT 1 FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND n.nspname = ANY(?)
+           ) AS owns_application_objects""",
+        (list(schema_names | {"private"}), list(schema_names | {"private"}), list(schema_names | {"private"})),
+    ).fetchone()
+    owns_objects = ownership["owns_application_objects"] if isinstance(ownership, dict) else ownership[0]
+    if owns_objects:
+        raise RuntimeError("database_runtime_role_owns_application_objects")
+
+    audit_schema = connection.execute(
+        "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('audit_events')"
+    ).fetchone()
+    audit_schema_name = audit_schema["nspname"] if isinstance(audit_schema, dict) else audit_schema[0]
+    trigger_row = connection.execute(
+        """SELECT COUNT(*) AS trigger_count FROM pg_trigger
+           WHERE tgrelid = to_regclass('audit_events')
+             AND tgname = ANY(?)
+             AND NOT tgisinternal AND tgenabled IN ('O', 'A')""",
+        (["audit_events_enqueue_delivery", "audit_events_no_update", "audit_events_no_delete"],),
+    ).fetchone()
+    trigger_count = trigger_row["trigger_count"] if isinstance(trigger_row, dict) else trigger_row[0]
+    if int(trigger_count) != 3:
+        raise RuntimeError("database_audit_triggers_incomplete")
+
+    function_row = connection.execute(
+        """SELECT COUNT(*) AS function_count FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = ?
+             AND p.proname = ANY(?)
+             AND p.proconfig @> ARRAY['search_path=""']::text[]
+             AND NOT p.prosecdef""",
+        (audit_schema_name, ["licenseguard_enqueue_audit_delivery", "licenseguard_reject_audit_mutation"]),
+    ).fetchone()
+    function_count = function_row["function_count"] if isinstance(function_row, dict) else function_row[0]
+    if int(function_count) != 2:
+        raise RuntimeError("database_audit_functions_unsafe")
 
 
 def initialize_database(force_migrate: bool = False):
