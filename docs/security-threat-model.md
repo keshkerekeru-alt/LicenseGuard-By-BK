@@ -54,7 +54,7 @@ This document records the intended security boundaries and residual risks of Lic
 - LicenseGuard does not make client-side enforcement unpatchable and does not promise unbreakable DRM.
 - Offline clients cannot learn about a server-side revocation or suspension until they reconnect or their lease expires.
 - Application-level append-only audit controls do not protect against a database or host administrator with unrestricted access.
-- The current administrator credential lifecycle is configuration-managed; database-backed enrollment and revocation are not yet implemented.
+- Database-managed administrator credentials are supported, but bootstrap credentials remain configuration-managed and self-service enrollment, recovery, and automatic rotation are not implemented.
 - CI coverage is not a substitute for a production security assessment, live KMS validation, or penetration testing.
 
 ## Reporting a vulnerability
