@@ -43,3 +43,13 @@ This is the first self-hosted KMS implementation. It does not claim HSM-grade is
 - Preview and Development deployments must use an isolated non-production database and test-only signing material. Never point preview deployments at the production Supabase project.
 - Production startup requires Redis. If Redis is missing or becomes unavailable, API requests under `/v1/` fail closed with HTTP 503 rather than falling back to per-instance counters.
 - Before enabling production, verify the production and preview environment-variable scopes separately and run the complete CI suite against isolated test databases.
+
+
+## Master-key custody and recovery
+
+- Generate `LICENSEGUARD_KMS_MASTER_KEY` with a cryptographically secure random generator and keep it in a managed secret store. Never commit it, place it in the database, or send it through chat or issue trackers.
+- Keep an encrypted, access-controlled offline recovery copy. Restrict access to at least two authorized custodians where operationally possible, and test recovery using a non-production copy of the vault.
+- Loss of the master key makes every wrapped KMS key permanently unrecoverable. A database backup without the matching master key is not a recoverable KMS backup.
+- Do not replace the master key in place. This release does not provide an automated master-key rewrap/rotation procedure. A master-key rotation requires a separately reviewed migration that unwraps and rewraps every key, verifies public-key fingerprints, and preserves rollback capability.
+- Back up the database and master key as a coordinated recovery set. Record the active signing key ID and the corresponding verification-key ring in the same recovery procedure.
+- Before retiring a signing key, publish and deploy its public verification key to every verifier and confirm that all previously issued licenses remain verifiable.
