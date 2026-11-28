@@ -40,7 +40,8 @@ API docs: http://127.0.0.1:8000/docs
 - `GET /health` — health check
 - `POST /v1/licenses/issue` — issue a signed license (requires `X-Admin-API-Key`)
 - `POST /v1/licenses/verify` — verify signature, claims, database record, and revocation status
-- `POST /v1/licenses/activate` — activate an installation and enforce the device-seat limit
+- `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
+- `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `X-Admin-API-Key`)
 
 Example issue request:
@@ -56,16 +57,9 @@ Example issue request:
 }
 ```
 
-Example activation request:
+Device activation uses a two-step challenge protocol. First request `/v1/licenses/activation-challenge` with the license token and installation ID. Then sign the returned challenge using an Ed25519 key pair generated locally on that installation, and submit the challenge ID, base64url public key, and base64url signature to `/v1/licenses/activate`. The server binds that public key to the activation and rejects key replacement. See [Device activation protocol](docs/device-activation.md) for the exact signed message and client example.
 
-```json
-{
-  "token": "<signed-license-token>",
-  "installation_id": "random-stable-installation-id"
-}
-```
-
-Generate a random installation ID per app installation and store it using the operating system's secure storage where available. Do not treat MAC addresses, IP addresses, CPU serial numbers, or other spoofable hardware identifiers as the sole identity factor.
+Generate a random installation ID per app installation and store it with the private key using the operating system's secure storage where available. Do not treat MAC addresses, IP addresses, CPU serial numbers, or other spoofable hardware identifiers as the sole identity factor.
 
 The returned license token is a bearer credential. Do not expose it in logs or support tickets.
 
