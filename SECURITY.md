@@ -26,9 +26,9 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 ## Known limitations
 
 - SQLite is intended for local/single-instance MVP use; production multi-instance deployments should use PostgreSQL and tested transaction/locking semantics.
-- Installation IDs are client-supplied identifiers. Until installation public-key binding is implemented, a determined user may clone or replace an installation ID.
+- Device activations are now bound to installation-generated Ed25519 public keys using short-lived, single-use challenges. This proves possession of the private key, but it is not hardware-backed attestation and cannot stop a fully compromised client from invoking or extracting its key.
 - Admin authentication is a single API key, not production RBAC/MFA.
-- No built-in rate limiting, audit log persistence, KMS/HSM integration, key rotation, or bounded offline lease.
+- No built-in rate limiting, audit log persistence, KMS/HSM integration, key rotation, bounded offline lease, or authenticated device deactivation/recovery.
 - Verification relies on server-side clock for online API checks; offline clients need a separately designed lease and clock-rollback strategy.
 - Tests have been added but must be run in a provisioned Python environment before release.
 
