@@ -138,27 +138,45 @@ def validate_production_configuration() -> None:
         problems.append("DATABASE_URL must use PostgreSQL in production")
     if not settings.rate_limit_redis_url.strip():
         problems.append("RATE_LIMIT_REDIS_URL is required in production")
-    if settings.license_signing_kms_key_id.strip():
-        # Self-hosted KMS is an alternative signing backend; validate its
-        # master-key shape here and validate the selected key at /ready.
-        try:
-            import base64
-            master = base64.b64decode(
-                settings.licenseguard_kms_master_key.strip(), validate=True
-            )
-            if len(master) != 32:
-                raise ValueError("wrong key length")
-        except Exception:
-            problems.append(
-                "LICENSEGUARD_KMS_MASTER_KEY must be base64 for exactly 32 random bytes when LICENSE_SIGNING_KMS_KEY_ID is set"
-            )
-    elif settings.aws_kms_key_id.strip():
-        if not settings.aws_region.strip():
-            problems.append("AWS_REGION is required when AWS_KMS_KEY_ID is configured")
-    elif not settings.license_signing_private_key.strip():
+    # Exactly one signing backend must be configured. Without this check,
+    # overlapping settings silently select a backend by implementation order.
+    self_hosted_configured = bool(
+        settings.license_signing_kms_key_id.strip()
+        or settings.licenseguard_kms_master_key.strip()
+    )
+    aws_configured = bool(
+        settings.aws_kms_key_id.strip() or settings.aws_region.strip()
+    )
+    local_configured = bool(settings.license_signing_private_key.strip())
+    configured_backends = sum((self_hosted_configured, aws_configured, local_configured))
+    if configured_backends == 0:
         problems.append(
-            "Configure self-hosted KMS, AWS KMS, or LICENSE_SIGNING_PRIVATE_KEY in production"
+            "Configure exactly one signing backend: self-hosted KMS, AWS KMS, or LICENSE_SIGNING_PRIVATE_KEY"
         )
+    elif configured_backends > 1:
+        problems.append(
+            "Configure only one signing backend: self-hosted KMS, AWS KMS, or LICENSE_SIGNING_PRIVATE_KEY"
+        )
+    if self_hosted_configured:
+        if not settings.license_signing_kms_key_id.strip() or not settings.licenseguard_kms_master_key.strip():
+            problems.append(
+                "LICENSE_SIGNING_KMS_KEY_ID and LICENSEGUARD_KMS_MASTER_KEY must be configured together"
+            )
+        else:
+            try:
+                import base64
+                master = base64.b64decode(
+                    settings.licenseguard_kms_master_key.strip(), validate=True
+                )
+                if len(master) != 32:
+                    raise ValueError("wrong key length")
+            except Exception:
+                problems.append(
+                    "LICENSEGUARD_KMS_MASTER_KEY must be base64 for exactly 32 random bytes when LICENSE_SIGNING_KMS_KEY_ID is set"
+                )
+    if aws_configured:
+        if not settings.aws_kms_key_id.strip() or not settings.aws_region.strip():
+            problems.append("AWS_KMS_KEY_ID and AWS_REGION must be configured together")
     if not settings.license_verify_keys_json.strip():
         problems.append("LICENSE_VERIFY_KEYS_JSON is required in production")
     if not settings.license_signing_kid.strip():
