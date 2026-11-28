@@ -43,6 +43,7 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
 - `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `X-Admin-API-Key`)
+- `GET /v1/admin/audit-events` — read append-only audit events (requires `X-Admin-API-Key`; supports `limit` and `before_event_id` pagination)
 
 Example issue request:
 
@@ -65,7 +66,7 @@ The returned license token is a bearer credential. Do not expose it in logs or s
 
 ## Configuration
 
-See `.env.example`. Never commit real private keys, API keys, or production secrets. In production, load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, apply rate limits, persist audit events, and use PostgreSQL with appropriate transaction isolation/locking for multi-instance deployment.
+See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. Also load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, apply rate limits, and use PostgreSQL with appropriate transaction isolation/locking for multi-instance deployment.
 
 ## Development
 
