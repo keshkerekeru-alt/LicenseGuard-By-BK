@@ -98,6 +98,16 @@ class InMemoryRateLimitMiddleware:
 
         client = scope.get("client")
         client_ip = client[0] if client else "unknown"
+        if self.fail_closed and self._redis is None:
+            body = json.dumps({"detail": "Rate limit service unavailable"}).encode("utf-8")
+            headers = [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("ascii")),
+                (b"retry-after", b"1"),
+            ]
+            await send({"type": "http.response.start", "status": 503, "headers": headers})
+            await send({"type": "http.response.body", "body": body})
+            return
         try:
             if self._redis is not None:
                 allowed, retry_after = await self._check_redis(client_ip)
