@@ -19,17 +19,21 @@ class _ReadOnlySchemaConnection:
         self.statements = []
         self.migration_version = migration_version
         self.kms_exists = kms_exists
+        self.policy_exists = True
+        self.trigger_count = 3
+        self.function_count = 2
+        self.role_values = {
+            "rolcanlogin": True, "rolinherit": False, "rolsuper": False,
+            "rolcreatedb": False, "rolcreaterole": False,
+            "rolreplication": False, "rolbypassrls": False,
+        }
 
     def execute(self, query, params=()):
         self.statements.append(query)
         if "MAX(version)" in query:
             return _Result({"version": self.migration_version})
         if "rolcanlogin" in query:
-            return _Result({
-                "rolcanlogin": True, "rolinherit": False, "rolsuper": False,
-                "rolcreatedb": False, "rolcreaterole": False,
-                "rolreplication": False, "rolbypassrls": False,
-            })
+            return _Result(self.role_values)
         if "pg_auth_members" in query:
             return _Result({"has_memberships": False})
         if "has_schema_privilege" in query and "has_ddl_privileges" in query:
@@ -46,15 +50,15 @@ class _ReadOnlySchemaConnection:
         if "has_table_privilege" in query:
             return _Result({"granted": True})
         if "pg_policies" in query:
-            return _Result({"policy_exists": True})
+            return _Result({"policy_exists": self.policy_exists})
         if "owns_application_objects" in query:
             return _Result({"owns_application_objects": False})
         if "audit_events" in query and "SELECT n.nspname" in query:
             return _Result({"nspname": "public"})
         if "trigger_count" in query:
-            return _Result({"trigger_count": 3})
+            return _Result({"trigger_count": self.trigger_count})
         if "function_count" in query:
-            return _Result({"function_count": 2})
+            return _Result({"function_count": self.function_count})
         if "to_regclass('private.licenseguard_kms_keys')" in query:
             return _Result({"object_name": "private.licenseguard_kms_keys" if self.kms_exists else None})
         if "to_regclass" in query:
@@ -113,3 +117,24 @@ def test_production_kms_initialization_fails_when_table_is_missing(production_po
 
     with pytest.raises(RuntimeError, match="kms_schema_not_migrated"):
         db.initialize_kms_schema()
+
+
+def test_production_database_rejects_bypassrls_runtime_role(production_postgres):
+    production_postgres.role_values["rolbypassrls"] = True
+
+    with pytest.raises(RuntimeError, match="database_runtime_role_unsafe"):
+        db.initialize_database()
+
+
+def test_production_database_rejects_missing_runtime_rls_policy(production_postgres):
+    production_postgres.policy_exists = False
+
+    with pytest.raises(RuntimeError, match="database_runtime_rls_policy_missing"):
+        db.initialize_database()
+
+
+def test_production_database_rejects_unhardened_audit_functions(production_postgres):
+    production_postgres.function_count = 1
+
+    with pytest.raises(RuntimeError, match="database_audit_functions_unsafe"):
+        db.initialize_database()
