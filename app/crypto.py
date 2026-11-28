@@ -93,7 +93,7 @@ def load_verification_keys(
             for kid, pem in parsed.items():
                 if not isinstance(kid, str) or not kid or not isinstance(pem, str):
                     raise ValueError("keyring entries must map key IDs to PEM strings")
-                keys[kid] = load_public_key(pem)
+                keys[kid] = load_public_key(pem.replace("\\n", "\n"))
         except Exception as exc:
             raise RuntimeError("LICENSE_VERIFY_KEYS_JSON is invalid") from exc
     elif default_public_pem.strip():
