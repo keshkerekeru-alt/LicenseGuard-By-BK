@@ -117,3 +117,27 @@ def test_retired_kms_keys_cannot_be_reactivated(memory_vault):
     assert manager.set_key_status(key_id, "disabled")
     with pytest.raises(kms.KmsError):
         manager.set_key_status(key_id, "active")
+
+
+def test_kms_base64_decoder_rejects_malformed_and_noncanonical_values():
+    for value in ("!!!!", "abcd=", "ab+c", "ab/c", "A"):
+        with pytest.raises(kms.KmsError):
+            kms._b64d(value)
+
+
+def test_verify_only_symmetric_key_can_decrypt_but_not_encrypt(memory_vault):
+    manager = vault()
+    key_id = manager.create_symmetric_key()
+    ciphertext = manager.encrypt(key_id, b"historical data")
+    assert manager.set_key_status(key_id, "verify_only")
+    assert manager.decrypt(key_id, ciphertext) == b"historical data"
+    with pytest.raises(kms.KmsError):
+        manager.encrypt(key_id, b"new data")
+
+
+def test_verify_only_signing_key_cannot_sign_new_data(memory_vault):
+    manager = vault()
+    key_id, _ = manager.create_signing_key()
+    assert manager.set_key_status(key_id, "verify_only")
+    with pytest.raises(kms.KmsError):
+        manager.get_signer(key_id)
