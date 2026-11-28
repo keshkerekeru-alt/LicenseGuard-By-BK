@@ -231,7 +231,15 @@ def initialize_database():
             return
         with _connection() as connection:
             if _backend() == "postgres":
-                _initialize_postgres(connection)
+                # Serialize first-start schema creation across application workers.
+                connection.execute("BEGIN")
+                connection.execute("SELECT pg_advisory_xact_lock(724193018)")
+                try:
+                    _initialize_postgres(connection)
+                    connection.commit()
+                except Exception:
+                    connection.rollback()
+                    raise
             else:
                 _initialize_sqlite(connection)
         _initialized_targets.add(target)
