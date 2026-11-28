@@ -189,6 +189,18 @@ def test_application_database_access_works_with_nobypassrls_runtime_role(restric
     assert manager.set_key_status(key_id, "verify_only")
     assert manager.decrypt(key_id, envelope) == b"runtime role KMS check"
 
+    signing_key_id, public_pem = manager.create_signing_key()
+    restricted_runtime["kms_key_ids"].append(signing_key_id)
+    signer = manager.get_signer(signing_key_id)
+    message = b"LicenseGuard runtime-role signing verification"
+    signature = signer.sign(message)
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    load_pem_public_key(public_pem.encode("ascii")).verify(signature, message)
+    assert manager.set_key_status(signing_key_id, "verify_only")
+    from app.kms import KmsError
+    with pytest.raises(KmsError, match="Active Ed25519 signing key not found"):
+        manager.get_signer(signing_key_id)
+
 
 def test_runtime_role_provisioner_rejects_bypassrls_login():
     from app.db_role import provision_runtime_role
