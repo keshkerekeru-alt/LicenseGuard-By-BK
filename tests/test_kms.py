@@ -110,7 +110,7 @@ def test_sqlite_vault_persists_only_wrapped_key_material(monkeypatch, tmp_path):
 
 def test_retired_kms_keys_cannot_be_reactivated(memory_vault):
     manager = vault()
-    key_id = manager.create_signing_key()
+    key_id, _ = manager.create_signing_key()
     assert manager.set_key_status(key_id, "verify_only")
     with pytest.raises(kms.KmsError):
         manager.set_key_status(key_id, "active")
