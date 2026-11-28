@@ -22,7 +22,7 @@ from .service import issue_license, verify_license
 from .rate_limit import InMemoryRateLimitMiddleware
 from .admin_auth import authenticate_admin
 
-app = FastAPI(title=settings.app_name, version="0.5.0", description="Ed25519-backed software license service")
+app = FastAPI(title=settings.app_name, version="0.6.0", description="Ed25519-backed software license service")
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     requests=settings.rate_limit_requests,
@@ -37,8 +37,12 @@ def health():
 
 
 @app.post("/v1/licenses/issue", response_model=IssueLicenseResponse)
-def issue(request: IssueLicenseRequest, x_admin_api_key: str = Header(default="")):
-    principal = authenticate_admin(x_admin_api_key, "license:issue")
+def issue(
+    request: IssueLicenseRequest,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "license:issue", x_admin_totp)
     try:
         token, token_id, expires_at = issue_license(request)
         db.record_audit_event(
@@ -134,8 +138,12 @@ def activate(request: ActivateDeviceRequest):
 
 
 @app.post("/v1/licenses/{license_id}/revoke")
-def revoke(license_id: str, x_admin_api_key: str = Header(default="")):
-    principal = authenticate_admin(x_admin_api_key, "license:revoke")
+def revoke(
+    license_id: str,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "license:revoke", x_admin_totp)
     try:
         if not db.revoke_license(license_id, int(time.time())):
             raise HTTPException(status_code=404, detail="License not found")
@@ -156,8 +164,9 @@ def audit_events(
     limit: int = 100,
     before_event_id: int | None = None,
     x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
 ):
-    authenticate_admin(x_admin_api_key, "audit:read")
+    authenticate_admin(x_admin_api_key, "audit:read", x_admin_totp)
     if limit < 1 or limit > 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
     if before_event_id is not None and before_event_id < 1:
