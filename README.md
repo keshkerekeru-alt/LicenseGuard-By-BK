@@ -1,6 +1,55 @@
-# LicenseGuard AI
+# LicenseGuard by BK
 
-Secure software-license issuance, verification, device activation, and revocation starter.
+**A self-hosted software licensing API for signed licenses, device activation, offline leases, and auditable administration.**
+
+[![CI](https://github.com/keshkerekeru-alt/LicenseGuard-By-BK/actions/workflows/tests.yml/badge.svg)](https://github.com/keshkerekeru-alt/LicenseGuard-By-BK/actions/workflows/tests.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![API](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Cryptography](https://img.shields.io/badge/Signing-Ed25519-5B4B8A)](https://ed25519.cr.yp.to/)
+
+LicenseGuard helps software developers issue and verify signed licenses, bind activations to installation keys, control device seats, and operate licensing infrastructure with audit trails.
+
+> **Project status:** active development. The repository contains a working API, a Python SDK, automated tests, and production-oriented deployment guidance. It is not yet a turnkey hosted service; production deployment and real cloud/KMS integration must be configured and validated by the operator.
+
+## At a glance
+
+| Capability | What it provides |
+| --- | --- |
+| Signed licenses | Ed25519-signed claims with key IDs and verification key rotation |
+| Device activation | Challenge-response proof using an installation Ed25519 key pair |
+| Device seats | Concurrent seat-limit enforcement and auditable deactivation |
+| Offline access | Installation-bound offline leases with bounded validity |
+| Administration | Role-scoped API keys and TOTP MFA for privileged operations |
+| Auditability | Append-only audit records and JSONL export procedures |
+| Operations | PostgreSQL, Redis rate limiting, Prometheus metrics, backup and restore guidance |
+| Python integration | Synchronous Python SDK for API and device activation workflows |
+
+## Who this is for
+
+- Independent software vendors (ISVs) adding licensing to desktop or server products.
+- Developers who need signed license tokens and online verification.
+- Teams that need device limits, offline grace periods, administrator MFA, and audit records.
+- Operators who want to self-host the licensing service rather than depend on a proprietary licensing platform.
+
+## Start here
+
+1. Read the [architecture overview](docs/architecture.md).
+2. Follow the [Quick start](#quick-start) to run the API locally.
+3. Explore the [API endpoints](#api) and the [Python SDK](docs/python-sdk.md).
+4. Review the [production configuration](#production-configuration) and [security policy](SECURITY.md) before exposing any instance to the internet.
+
+## Documentation
+
+- [Architecture and trust boundaries](docs/architecture.md)
+- [Device activation protocol](docs/device-activation.md)
+- [Offline lease behavior and limitations](docs/offline-lease.md)
+- [Signing key management and rotation](docs/signing-key-management.md)
+- [Python SDK usage](docs/python-sdk.md)
+- [PostgreSQL deployment notes](docs/postgresql.md)
+- [Backup, restore, and audit export](docs/operations.md)
+- [Monitoring and Prometheus metrics](docs/monitoring.md)
+- [Security policy and vulnerability reporting](SECURITY.md)
+- [Contributing guidelines](CONTRIBUTING.md)
 
 ## Security model
 
