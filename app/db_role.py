@@ -55,8 +55,13 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
            ) OR EXISTS (
              SELECT 1 FROM pg_namespace n
              WHERE n.nspowner = %s AND n.nspname IN (%s, 'private')
+           ) OR EXISTS (
+             SELECT 1 FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.proowner = %s
+               AND (n.nspname = %s OR n.nspname = 'private')
            )""",
-        (oid, app_schema, oid, app_schema),
+        (oid, app_schema, oid, app_schema, oid, app_schema),
     ).fetchone()[0]
     if ownership:
         raise RuntimeError("runtime_role_must_not_own_application_objects")
@@ -119,6 +124,9 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
             )
         connection.execute(
             sql.SQL("REVOKE ALL ON SCHEMA private FROM PUBLIC, {}").format(client_id)
+        )
+        connection.execute(
+            sql.SQL("REVOKE CREATE ON SCHEMA {} FROM {}").format(schema_id, client_id)
         )
         connection.execute(
             sql.SQL("REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM PUBLIC, {}").format(
@@ -242,11 +250,25 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
         )
     )
 
+    # Revoke any direct CREATE grants the role may have on other schemas too.
+    creatable_schemas = connection.execute(
+        "SELECT nspname FROM pg_namespace WHERE has_schema_privilege(%s, nspname, 'CREATE')",
+        (role_name,),
+    ).fetchall()
+    for (schema_name,) in creatable_schemas:
+        if schema_name not in {app_schema, "private"}:
+            connection.execute(
+                sql.SQL("REVOKE CREATE ON SCHEMA {} FROM {}").format(
+                    sql.Identifier(schema_name), role_id
+                )
+            )
+
     unsafe_create = connection.execute(
-        """SELECT has_schema_privilege(%s, %s, 'CREATE')
-                OR has_schema_privilege(%s, 'private', 'CREATE')
-                OR has_database_privilege(%s, current_database(), 'CREATE')""",
-        (role_name, app_schema, role_name, role_name),
+        """SELECT EXISTS (
+                 SELECT 1 FROM pg_namespace
+                 WHERE has_schema_privilege(%s, nspname, 'CREATE')
+               ) OR has_database_privilege(%s, current_database(), 'CREATE')""",
+        (role_name, role_name),
     ).fetchone()[0]
     if unsafe_create:
         raise RuntimeError("runtime_role_retains_ddl_privileges")
