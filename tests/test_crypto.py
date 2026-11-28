@@ -14,6 +14,6 @@ def test_tampering_is_rejected():
     key = Ed25519PrivateKey.generate()
     token = sign_claims(claims(), key)
     parts = token.split(".")
-    parts[1] = parts[1][:-1] + ("A" if parts[1][-1] != "A" else "B")
+    parts[1] = ("A" if parts[1][0] != "A" else "B") + parts[1][1:]
     with pytest.raises(LicenseTokenError):
         verify_token(".".join(parts), key.public_key())
