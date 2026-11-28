@@ -4,8 +4,8 @@ Secure software-license issuance, verification, device activation, and revocatio
 
 ## Security model
 
-- Ed25519 signatures; the private signing key stays on the server.
-- Client applications receive only the public verification key.
+- Ed25519 signatures with key IDs (`kid`); the private signing key stays on the server. Supports local PEM signing and an optional AWS KMS Ed25519 adapter.
+- Client applications receive only public verification keys. A multi-key verification ring supports safe overlap during key rotation.
 - Signed claims include issuer, audience, subject, token ID, validity window, product, features, device limit, and schema version.
 - Issuance and revocation require role-scoped administrator credentials and TOTP MFA.
 - License records and device activations use SQLite by default; set `DATABASE_URL` to use PostgreSQL for production and multi-instance deployments.
@@ -27,7 +27,7 @@ cp .env.example .env
 python scripts/generate_keys.py
 ```
 
-Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. Generate an MFA secret with `python scripts/generate_admin_totp.py`, add it as `ADMIN_TOTP_SECRET`, and set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, roles (`license:issue`, `license:revoke`, `audit:read`, or `*`), and a unique Base32 `totp_secret` per administrator key. When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key and `ADMIN_TOTP_SECRET` are ignored. Keep all secrets in a secret manager; never commit them. SQLite is the default database. Set `DATABASE_URL` to a PostgreSQL URI to switch backends. For shared rate limiting, run Redis and set `RATE_LIMIT_REDIS_URL=redis://localhost:6379/0`. Configure `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, and `RATE_LIMIT_REDIS_KEY_PREFIX` as required.
+Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output for local development. For AWS KMS, install `pip install -e ".[kms]"`, configure `AWS_KMS_KEY_ID`, `AWS_REGION`, `LICENSE_SIGNING_KID`, and `LICENSE_VERIFY_KEYS_JSON`; see [Signing key management](docs/signing-key-management.md). Generate an MFA secret with `python scripts/generate_admin_totp.py`, add it as `ADMIN_TOTP_SECRET`, and set a long random `ADMIN_API_KEY`. For scoped administrator access, configure `ADMIN_API_KEYS_JSON` with key IDs, SHA-256 digests, roles (`license:issue`, `license:revoke`, `audit:read`, or `*`), and a unique Base32 `totp_secret` per administrator key. When `ADMIN_API_KEYS_JSON` is non-empty, the legacy key and `ADMIN_TOTP_SECRET` are ignored. Keep all secrets in a secret manager; never commit them. SQLite is the default database. Set `DATABASE_URL` to a PostgreSQL URI to switch backends. For shared rate limiting, run Redis and set `RATE_LIMIT_REDIS_URL=redis://localhost:6379/0`. Configure `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, and `RATE_LIMIT_REDIS_KEY_PREFIX` as required.
 
 Run:
 
@@ -71,7 +71,7 @@ The returned license token is a bearer credential. Do not expose it in logs or s
 
 ## Configuration
 
-See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. Also load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, and use PostgreSQL with row-level activation locks for multi-instance deployment. See [PostgreSQL deployment notes](docs/postgresql.md). Redis-backed rate limiting is recommended for multi-worker or multi-instance deployments. During Redis outages, the local fallback is per-process and counters can diverge between instances. The app deliberately ignores `X-Forwarded-For`; only trust client IP headers when a known proxy strips and rewrites them.
+See `.env.example`. Never commit real private keys, API keys, or production secrets. Audit events record event type, outcome, license ID, installation ID, and minimal non-secret details. Token strings, private keys, signatures, and API keys are never written to the audit log. SQLite triggers prevent normal UPDATE/DELETE operations, but this is not tamper-proof against an attacker with filesystem/database-owner access. In production, export logs to a separately controlled append-only or SIEM system. For production signing, use the AWS KMS adapter or an equivalent managed HSM integration, use HTTPS, rotate credentials, and use PostgreSQL with row-level activation locks for multi-instance deployment. Follow [Signing key management and rotation](docs/signing-key-management.md) to retain old verification keys until all dependent tokens and offline leases expire. See [PostgreSQL deployment notes](docs/postgresql.md). Redis-backed rate limiting is recommended for multi-worker or multi-instance deployments. During Redis outages, the local fallback is per-process and counters can diverge between instances. The app deliberately ignores `X-Forwarded-For`; only trust client IP headers when a known proxy strips and rewrites them.
 
 ## Development
 
@@ -83,7 +83,7 @@ pytest
 
 1. Add individual administrator accounts/session management and move audit logs to separately controlled storage.
 2. Add bounded offline leases and client SDK examples.
-3. Add key rotation, operational monitoring, and deployment hardening.
+3. Add automated key lifecycle scheduling, operational monitoring, and deployment hardening.
 4. Add packaging and layered tamper-resistance guidance.
 
 Only use this software to protect software and systems you own or are authorized to administer.
