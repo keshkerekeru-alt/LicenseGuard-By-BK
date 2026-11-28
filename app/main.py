@@ -466,6 +466,8 @@ def create_admin_credential(
     principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
     if not ADMIN_KEY_ID_PATTERN.fullmatch(request.key_id):
         raise HTTPException(status_code=422, detail="Invalid administrator key ID")
+    if request.key_id in _configured_keys():
+        raise HTTPException(status_code=409, detail="Administrator key ID is reserved by bootstrap configuration")
     roles = _validate_admin_roles(request.roles)
     encryption_key = settings.admin_credential_encryption_key.strip()
     if not encryption_key:
