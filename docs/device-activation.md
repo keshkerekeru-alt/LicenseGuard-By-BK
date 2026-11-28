@@ -44,5 +44,5 @@ The example assumes `installation_private_key` is an Ed25519 private-key object 
 - The challenge is single-use and expires after 120 seconds; TLS is required.
 - The private installation key is never sent to the server.
 - A public-key binding prevents simple installation-ID cloning, but it does not prevent an attacker with full control of the client device from extracting or invoking the private key.
-- Device replacement/recovery requires a separately authenticated deactivation or support workflow; no unauthenticated key reset endpoint is provided.
+- Device replacement/recovery is handled by the administrator-only `POST /v1/licenses/{license_id}/devices/{installation_id}/deactivate` endpoint. It requires the `license:manage_devices` role and a fresh TOTP. Deactivation retains a tombstone and timestamp; a released seat can be reused. Reactivation of the same installation requires proof from its already-bound private key.
 - The current service uses an installation ID as a lookup label and the private key proof as possession evidence. It is not hardware-backed attestation.
