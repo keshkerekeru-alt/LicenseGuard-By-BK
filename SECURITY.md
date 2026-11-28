@@ -28,6 +28,9 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Bounded API request bodies (default 1 MiB), no-store cache headers for API responses, and baseline browser security headers.
 - Separate liveness (`/health`) and readiness (`/ready`) probes.
 - Fail-closed production startup checks requiring PostgreSQL, Redis, AWS KMS, a verification keyring, and scoped MFA-protected administrator credentials. Optional Redis uses an atomic Lua script to share counters across workers and instances; a bounded process-local fallback is used if Redis is unavailable.
+- PostgreSQL custom-format backup utility with SHA-256 manifest and owner-only file permissions.
+- Restore utility requiring explicit confirmation, manifest verification, and single-transaction restore into a target database.
+- Chronological, bounded-batch audit JSONL export with a high-water mark and SHA-256 manifest.
 
 ## Production deployment requirements
 
