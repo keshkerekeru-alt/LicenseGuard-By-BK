@@ -16,9 +16,9 @@ from .schemas import (
     IssueLicenseResponse,
     VerifyLicenseRequest,
     VerifyLicenseResponse,
-    AuditEventsResponse,
+    AuditEventsResponse,\n    OfflineLeaseRequest,\n    OfflineLeaseResponse,
 )
-from .service import issue_license, verify_license
+from .service import issue_license, verify_license, issue_offline_lease
 from .rate_limit import InMemoryRateLimitMiddleware
 from .admin_auth import authenticate_admin
 
@@ -177,3 +177,24 @@ def audit_events(
         return AuditEventsResponse(events=events, next_before_event_id=next_cursor)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Audit log unavailable") from exc
+
+
+@app.post("/v1/licenses/offline-lease", response_model=OfflineLeaseResponse)
+def offline_lease(request: OfflineLeaseRequest):
+    try:
+        lease, lease_id, expires_at = issue_offline_lease(
+            request.token, request.installation_id, request.lease_seconds
+        )
+        db.record_audit_event(
+            "offline_lease.issued", "success", int(time.time()),
+            installation_id=request.installation_id,
+            details={"lease_id": lease_id, "expires_at": expires_at},
+        )
+        return OfflineLeaseResponse(
+            lease=lease, lease_id=lease_id, expires_at=expires_at,
+            lease_seconds=expires_at - int(time.time()),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Offline lease service unavailable") from exc
