@@ -29,3 +29,11 @@ def test_admin_credential_generator_rejects_invalid_roles_and_ids():
         create_credentials("reader", ["*"])
     with pytest.raises(ValueError):
         create_credentials("reader", [])
+
+
+def test_admin_credential_generator_rejects_unsafe_identifier_characters():
+    import pytest
+
+    for key_id in ("bad/key", "_leading", "x" * 65):
+        with pytest.raises(ValueError):
+            create_credentials(key_id, ["license:read"])
