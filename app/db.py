@@ -352,3 +352,17 @@ def consume_admin_totp_counter(admin_id: str, counter: int) -> bool:
         )
         connection.commit()
         return True
+
+
+def get_activation_for_lease(license_id: str, installation_id: str):
+    """Return only the activation data needed to bind an offline lease."""
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            """SELECT a.public_key, l.product_id, l.revoked_at, l.expires_at
+               FROM activations AS a
+               JOIN licenses AS l ON l.license_id = a.license_id
+               WHERE a.license_id = ? AND a.installation_id = ?""",
+            (license_id, installation_id),
+        ).fetchone()
+        return dict(row) if row else None
