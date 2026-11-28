@@ -189,6 +189,31 @@ class LicenseGuardClient:
             json={"token": token, "installation_id": installation_id, "lease_seconds": lease_seconds},
         )
 
+    def list_devices(
+        self, license_id: str, *, admin_api_key: str, admin_totp: str
+    ) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        return self._request(
+            "GET",
+            f"/v1/licenses/{quote(license_id, safe='')}/devices",
+            admin_api_key=admin_api_key,
+            admin_totp=admin_totp,
+        )
+
+    def deactivate_device(
+        self, license_id: str, installation_id: str, *,
+        admin_api_key: str, admin_totp: str,
+    ) -> dict[str, Any]:
+        from urllib.parse import quote
+
+        return self._request(
+            "POST",
+            f"/v1/licenses/{quote(license_id, safe='')}/devices/{quote(installation_id, safe='')}/deactivate",
+            admin_api_key=admin_api_key,
+            admin_totp=admin_totp,
+        )
+
     def audit_events(
         self, *, limit: int = 100, before_event_id: int | None = None,
         admin_api_key: str, admin_totp: str,
