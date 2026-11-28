@@ -34,6 +34,7 @@ class InMemoryRateLimitMiddleware:
         clock=time.monotonic,
         redis_url: str = "",
         redis_key_prefix: str = "licenseguard:ratelimit:",
+        fail_closed: bool = False,
     ):
         if requests < 1 or window_seconds < 1 or max_clients < 1:
             raise ValueError("rate-limit settings must be positive")
@@ -45,6 +46,7 @@ class InMemoryRateLimitMiddleware:
         self.max_clients = max_clients
         self.clock = clock
         self.redis_key_prefix = redis_key_prefix
+        self.fail_closed = fail_closed
         self._redis = Redis.from_url(redis_url, decode_responses=False) if redis_url else None
         self._lock = threading.Lock()
         self._buckets: dict[str, tuple[float, int]] = {}
@@ -102,8 +104,18 @@ class InMemoryRateLimitMiddleware:
             else:
                 allowed, retry_after = self._check(client_ip)
         except Exception:
-            # Preserve API availability during Redis outages, with the
-            # documented limitation that local counters are per process.
+            # Production must not silently downgrade a shared distributed
+            # limiter to per-process counters when Redis becomes unavailable.
+            if self.fail_closed and self._redis is not None:
+                body = json.dumps({"detail": "Rate limit service unavailable"}).encode("utf-8")
+                headers = [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                    (b"retry-after", b"1"),
+                ]
+                await send({"type": "http.response.start", "status": 503, "headers": headers})
+                await send({"type": "http.response.body", "body": body})
+                return
             allowed, retry_after = self._check(client_ip)
 
         if not allowed:
