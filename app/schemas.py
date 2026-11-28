@@ -54,3 +54,8 @@ class ActivateDeviceResponse(BaseModel):
     activated: bool
     reason: str
     activation_id: str | None = None
+
+
+class AuditEventsResponse(BaseModel):
+    events: list[dict]
+    next_before_event_id: int | None = None
