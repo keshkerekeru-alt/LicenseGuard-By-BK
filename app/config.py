@@ -3,6 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "LicenseGuard AI"
+    environment: str = "development"
     license_issuer: str = "https://licenseguard.example"
     license_audience: str = "licenseguard-client"
     admin_api_key: str = "change-me"
@@ -22,6 +23,8 @@ class Settings(BaseSettings):
     rate_limit_max_clients: int = 10000
     rate_limit_redis_url: str = ""
     rate_limit_redis_key_prefix: str = "licenseguard:ratelimit:"
+    max_request_body_bytes: int = 1_048_576
+    hsts_enabled: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
