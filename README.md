@@ -20,7 +20,7 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 | Device seats | Concurrent seat-limit enforcement and auditable deactivation |
 | License lifecycle | Search, inspect, suspend, and reactivate licenses with audited state changes |
 | Offline access | Installation-bound offline leases with bounded validity |
-| Administration | Role-scoped API keys and TOTP MFA for privileged operations |
+| Administration | Role-scoped API keys, TOTP MFA, and database-backed credential management |
 | Auditability | Append-only audit records and JSONL export procedures |
 | Operations | PostgreSQL, Redis rate limiting, Prometheus metrics, backup and restore guidance |
 | Python integration | Synchronous Python SDK for API and device activation workflows |
