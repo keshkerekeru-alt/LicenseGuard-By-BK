@@ -48,6 +48,7 @@ Use only the roles needed by each operator:
 | `license:suspend` | Suspend and reactivate licenses |
 | `license:manage_devices` | List and deactivate device bindings |
 | `audit:read` | Read audit events |
+| `admin:manage` | Create, inspect, update, and revoke database-managed administrator credentials |
 
 Avoid wildcard (`*`) administrator credentials except for a tightly controlled break-glass operator. Keep separate credentials for separate people or services.
 
