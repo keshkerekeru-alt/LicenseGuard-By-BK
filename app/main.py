@@ -3,6 +3,7 @@ import time
 import uuid
 
 from fastapi import FastAPI, Header, HTTPException
+from redis.asyncio import Redis
 
 from . import db
 from .config import settings
