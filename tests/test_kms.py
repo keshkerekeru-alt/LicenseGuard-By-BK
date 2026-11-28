@@ -87,3 +87,19 @@ def test_disabled_key_cannot_encrypt_or_sign(memory_vault):
 def test_master_key_must_be_exactly_32_bytes():
     with pytest.raises(kms.KmsError):
         kms.LicenseGuardKMS(base64.b64encode(b"short").decode("ascii"))
+
+
+
+def test_sqlite_vault_persists_only_wrapped_key_material(monkeypatch, tmp_path):
+    from app import db
+
+    monkeypatch.setattr(db.settings, "database_url", "")
+    monkeypatch.setattr(db.settings, "database_path", str(tmp_path / "kms.sqlite3"))
+    manager = vault()
+    key_id = manager.create_symmetric_key()
+    record = db.kms_get_key(key_id)
+    assert record["key_type"] == "AES-256-GCM"
+    assert record["status"] == "active"
+    assert record["wrapped_private_key"]
+    ciphertext = manager.encrypt(key_id, b"persisted vault test")
+    assert manager.decrypt(key_id, ciphertext) == b"persisted vault test"
