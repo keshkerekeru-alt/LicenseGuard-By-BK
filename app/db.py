@@ -453,7 +453,7 @@ def _verify_postgres_schema(connection):
              SELECT 1 FROM pg_class c
              JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
-               AND n.nspname = ANY(?)
+               AND n.nspname::text = ANY(?)
            ) OR EXISTS (
              SELECT 1 FROM pg_namespace n
              WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
@@ -477,7 +477,7 @@ def _verify_postgres_schema(connection):
     trigger_row = connection.execute(
         """SELECT COUNT(*) AS trigger_count FROM pg_trigger
            WHERE tgrelid = to_regclass('audit_events')
-             AND tgname = ANY(?)
+             AND tgname::text = ANY(?)
              AND NOT tgisinternal AND tgenabled IN ('O', 'A')""",
         (["audit_events_enqueue_delivery", "audit_events_no_update", "audit_events_no_delete"],),
     ).fetchone()
@@ -489,7 +489,7 @@ def _verify_postgres_schema(connection):
         """SELECT COUNT(*) AS function_count FROM pg_proc p
            JOIN pg_namespace n ON n.oid = p.pronamespace
            WHERE n.nspname = ?
-             AND p.proname = ANY(?)
+             AND p.proname::text = ANY(?)
              AND p.proconfig @> ARRAY['search_path=""']::text[]
              AND NOT p.prosecdef""",
         (audit_schema_name, ["licenseguard_enqueue_audit_delivery", "licenseguard_reject_audit_mutation"]),
