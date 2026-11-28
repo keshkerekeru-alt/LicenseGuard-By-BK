@@ -146,16 +146,30 @@ def validate_production_configuration() -> None:
                 problems.append("LICENSE_SIGNING_KID must exist in LICENSE_VERIFY_KEYS_JSON")
         except Exception:
             problems.append("LICENSE_VERIFY_KEYS_JSON is invalid")
+    configured_admins = {}
     if not settings.admin_api_keys_json.strip():
         problems.append("ADMIN_API_KEYS_JSON with a bootstrap admin:manage key and TOTP is required in production")
-    if len(settings.admin_credential_encryption_key.strip()) < 40:
+    else:
+        try:
+            configured_admins = _configured_keys()
+            if not configured_admins:
+                problems.append("ADMIN_API_KEYS_JSON must contain at least one administrator")
+            elif not any(
+                "admin:manage" in entry["roles"] or "*" in entry["roles"]
+                for entry in configured_admins.values()
+            ):
+                problems.append("At least one bootstrap administrator must have admin:manage or wildcard access")
+        except RuntimeError:
+            problems.append("ADMIN_API_KEYS_JSON is invalid")
+    encryption_key = settings.admin_credential_encryption_key.strip()
+    if not encryption_key:
         problems.append("ADMIN_CREDENTIAL_ENCRYPTION_KEY is required for database-managed administrator credentials")
     else:
         try:
-            if not _configured_keys():
-                problems.append("ADMIN_API_KEYS_JSON must contain at least one administrator")
-        except RuntimeError:
-            problems.append("ADMIN_API_KEYS_JSON is invalid")
+            from cryptography.fernet import Fernet
+            Fernet(encryption_key.encode("ascii"))
+        except Exception:
+            problems.append("ADMIN_CREDENTIAL_ENCRYPTION_KEY must be a valid Fernet key")
     if settings.max_request_body_bytes < 1024:
         problems.append("MAX_REQUEST_BODY_BYTES must be at least 1024")
     if settings.metrics_enabled and len(settings.metrics_bearer_token) < 32:
