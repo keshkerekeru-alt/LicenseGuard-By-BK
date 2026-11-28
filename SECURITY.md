@@ -24,9 +24,9 @@ Report vulnerabilities affecting LicenseGuard AI's own code, API, signing, or va
 - Server-side revocation state checked during online verification and activation.
 - Role-scoped administrator API keys for license issuance, revocation, and audit reading.
 - TOTP MFA is required for every privileged administrator API request, including legacy single-key mode; accepted TOTP time steps are stored to prevent replay.
-- Fixed-window rate limiting on `/v1/*` API paths, with HTTP 429 responses. Optional Redis uses an atomic Lua script to share counters across workers and instances; a bounded process-local fallback is used if Redis is unavailable.
+- Fixed-window rate limiting on `/v1/*` API paths, with HTTP 429 responses.\n- Bounded API request bodies (default 1 MiB), no-store cache headers for API responses, and baseline browser security headers.\n- Separate liveness (`/health`) and readiness (`/ready`) probes.\n- Fail-closed production startup checks requiring PostgreSQL, Redis, AWS KMS, a verification keyring, and scoped MFA-protected administrator credentials. Optional Redis uses an atomic Lua script to share counters across workers and instances; a bounded process-local fallback is used if Redis is unavailable.
 
-## Known limitations
+## Production deployment requirements\n\nSet `ENVIRONMENT=production` only after configuring PostgreSQL, Redis, AWS KMS Ed25519 signing, `LICENSE_VERIFY_KEYS_JSON`, and `ADMIN_API_KEYS_JSON`. The application refuses startup when these production prerequisites are missing. Configure TLS at a trusted reverse proxy; set `HSTS_ENABLED=true` only when all served traffic is HTTPS and subdomains are covered. Use `/health` for liveness and `/ready` for readiness.\n\n## Known limitations
 
 - SQLite is intended for local/single-instance MVP use; production multi-instance deployments should use PostgreSQL and tested transaction/locking semantics.
 - Device activations are now bound to installation-generated Ed25519 public keys using short-lived, single-use challenges. This proves possession of the private key, but it is not hardware-backed attestation and cannot stop a fully compromised client from invoking or extracting its key.
