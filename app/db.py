@@ -60,6 +60,10 @@ def initialize_database():
                 ON activations(license_id);
             CREATE INDEX IF NOT EXISTS idx_challenges_expiry
                 ON activation_challenges(expires_at);
+            CREATE TABLE IF NOT EXISTS admin_totp_uses (
+                admin_id TEXT PRIMARY KEY,
+                last_counter INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS audit_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 occurred_at INTEGER NOT NULL,
@@ -325,3 +329,26 @@ def list_audit_events(limit: int = 100, before_event_id: int | None = None):
             }
             for row in rows
         ]
+
+
+
+def consume_admin_totp_counter(admin_id: str, counter: int) -> bool:
+    """Atomically reject reuse of an already accepted TOTP time step."""
+    initialize_database()
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT last_counter FROM admin_totp_uses WHERE admin_id = ?",
+            (admin_id,),
+        ).fetchone()
+        if row is not None and row["last_counter"] >= counter:
+            connection.rollback()
+            return False
+        connection.execute(
+            """INSERT INTO admin_totp_uses (admin_id, last_counter)
+               VALUES (?, ?)
+               ON CONFLICT(admin_id) DO UPDATE SET last_counter = excluded.last_counter""",
+            (admin_id, counter),
+        )
+        connection.commit()
+        return True
