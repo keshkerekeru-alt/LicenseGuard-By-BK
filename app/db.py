@@ -285,7 +285,7 @@ def _initialize_postgres(connection):
                VALUES (NEW.event_id, NEW.occurred_at);
                RETURN NEW;
            END;
-           $""",
+           $body$""",
         """DO $body$
            BEGIN
              IF NOT EXISTS (
@@ -298,13 +298,13 @@ def _initialize_postgres(connection):
                FOR EACH ROW EXECUTE FUNCTION licenseguard_enqueue_audit_delivery();
              END IF;
            END;
-           $""",
+           $body$""",
         """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
            RETURNS trigger LANGUAGE plpgsql AS $body$
            BEGIN
                RAISE EXCEPTION 'audit_events are append-only';
            END;
-           $$""",
+           $body$""",
         """DO $$
            BEGIN
              IF NOT EXISTS (
