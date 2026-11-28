@@ -48,6 +48,18 @@ ENVIRONMENT=production LICENSEGUARD_RUNTIME_DB_ROLE=licenseguard_runtime python 
 
 This command has not been run against the production project. The PostgreSQL CI integration test exercises this exact provisioner against a temporary login role and an isolated schema; the latest role-provisioner test run passed.
 
+## Production readiness enforcement
+
+The production database startup check now refuses to proceed unless:
+
+- The database login is a dedicated `LOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOBYPASSRLS` role with no role memberships, no database/schema CREATE privilege, and no ownership of application tables, schemas, sequences, or functions.
+- Every required application table exists, has RLS enabled, is not owned by the runtime role, and has the exact minimum table privileges plus a policy explicitly targeting that role.
+- `schema_migrations` is read-only for the runtime role; `audit_events` is SELECT/INSERT only; other operational tables receive only the SELECT/INSERT/UPDATE operations used by the API.
+- The three audit triggers exist and are enabled, and both trigger functions use an empty fixed `search_path` and are not SECURITY DEFINER functions.
+- If self-hosted KMS is used, its private key table has RLS enabled, is not owned by the runtime role, and has the required runtime policy and grants.
+
+A production connection using the Supabase `postgres` owner role will intentionally fail these checks. Apply the owner-run migrations and provision a dedicated runtime role before switching the application connection string.
+
 ## Runtime role contract
 
 Provision a dedicated login role outside the application, using a unique secret stored only in the deployment secret manager. The role must have:
