@@ -138,8 +138,23 @@ class LicenseGuardKMS:
         return db.kms_list_keys()
 
     def set_key_status(self, key_id: str, status: str) -> bool:
+        if status not in {"active", "verify_only", "disabled"}:
+            raise KmsError("Invalid KMS key status")
+        record = db.kms_get_key(key_id)
+        if not record:
+            return False
+        current = record["status"]
+        allowed = {
+            "active": {"active", "verify_only", "disabled"},
+            "verify_only": {"verify_only", "disabled"},
+            "disabled": {"disabled"},
+        }
+        if status not in allowed.get(current, set()):
+            raise KmsError("KMS key status transition is not permitted")
+        if status == current:
+            return True
         retired_at = int(time.time()) if status in {"verify_only", "disabled"} else None
-        return db.kms_set_key_status(key_id, status, retired_at)
+        return db.kms_set_key_status(key_id, status, retired_at, expected_status=current)
 
 
 class _KmsEd25519Signer:
