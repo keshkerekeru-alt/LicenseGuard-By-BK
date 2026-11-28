@@ -357,7 +357,7 @@ def _verify_postgres_schema(connection):
         "admin_credentials", "audit_events", "audit_outbox",
     )
     for table in required:
-        found = connection.execute("SELECT to_regclass(?) AS object_name", (f"public.{table}",)).fetchone()
+        found = connection.execute("SELECT to_regclass(?) AS object_name", (table,)).fetchone()
         value = found["object_name"] if isinstance(found, dict) else found[0]
         if value is None:
             raise RuntimeError("database_schema_incomplete")
