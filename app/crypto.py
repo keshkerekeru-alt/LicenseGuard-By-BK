@@ -232,3 +232,15 @@ def validate_offline_lease(
         return False, "invalid_signature_or_token", None
     except Exception:
         return False, "invalid_lease", None
+
+
+def build_activation_proof_message(challenge_id: str, nonce: str,
+                                   license_id: str, installation_id: str) -> str:
+    """Build the exact newline-delimited message signed by an installation key."""
+    return "\\n".join((
+        "LicenseGuard activation v1",
+        challenge_id,
+        nonce,
+        license_id,
+        installation_id,
+    ))
