@@ -1,9 +1,9 @@
 import base64
 import json
-from typing import Any
+from typing import Any, Mapping
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
+from cryptography.hazmat.primitives.serialization import load_der_public_key, load_pem_private_key, load_pem_public_key
 
 
 class LicenseTokenError(ValueError):
@@ -40,24 +40,109 @@ def load_public_key(pem: str) -> Ed25519PublicKey:
     return key
 
 
-def _sign_typed_claims(claims: dict, private_key: Ed25519PrivateKey, token_type: str) -> str:
-    header = {"alg": "EdDSA", "typ": token_type, "v": 1}
+class AwsKmsEd25519Signer:
+    """Ed25519 signing through AWS KMS; private key material is never exported."""
+
+    def __init__(self, key_id: str, region_name: str | None = None):
+        if not key_id:
+            raise RuntimeError("AWS_KMS_KEY_ID is required for KMS signing")
+        try:
+            import boto3
+        except ImportError as exc:
+            raise RuntimeError("Install the 'kms' extra to use AWS KMS signing") from exc
+        self.key_id = key_id
+        self.client = boto3.client("kms", region_name=region_name)
+        metadata = self.client.describe_key(KeyId=key_id)["KeyMetadata"]
+        if metadata.get("KeySpec") != "ECC_NIST_EDWARDS25519":
+            raise RuntimeError("AWS KMS key must use ECC_NIST_EDWARDS25519")
+        if metadata.get("KeyUsage") != "SIGN_VERIFY" or metadata.get("KeyState") != "Enabled":
+            raise RuntimeError("AWS KMS key must be enabled and configured for SIGN_VERIFY")
+        public_der = self.client.get_public_key(KeyId=key_id)["PublicKey"]
+        public_key = load_der_public_key(public_der)
+        if not isinstance(public_key, Ed25519PublicKey):
+            raise RuntimeError("AWS KMS returned a non-Ed25519 public key")
+        self.public_key = public_key
+
+    def sign(self, message: bytes) -> bytes:
+        result = self.client.sign(
+            KeyId=self.key_id,
+            Message=message,
+            MessageType="RAW",
+            SigningAlgorithm="EDDSA",
+        )
+        return result["Signature"]
+
+
+def load_signer(private_pem: str, kms_key_id: str = "", aws_region: str = ""):
+    if kms_key_id:
+        return AwsKmsEd25519Signer(kms_key_id, aws_region or None)
+    return load_private_key(private_pem)
+
+
+def load_verification_keys(
+    default_public_pem: str,
+    keyring_json: str = "",
+    active_kid: str = "legacy",
+) -> dict[str, Ed25519PublicKey]:
+    keys: dict[str, Ed25519PublicKey] = {}
+    if keyring_json.strip():
+        try:
+            parsed = json.loads(keyring_json)
+            if not isinstance(parsed, dict) or not parsed:
+                raise ValueError("keyring must be a non-empty JSON object")
+            for kid, pem in parsed.items():
+                if not isinstance(kid, str) or not kid or not isinstance(pem, str):
+                    raise ValueError("keyring entries must map key IDs to PEM strings")
+                keys[kid] = load_public_key(pem)
+        except Exception as exc:
+            raise RuntimeError("LICENSE_VERIFY_KEYS_JSON is invalid") from exc
+    elif default_public_pem.strip():
+        keys["legacy"] = load_public_key(default_public_pem)
+        keys[active_kid] = keys["legacy"]
+    if not keys:
+        raise RuntimeError("No license verification public keys are configured")
+    return keys
+
+
+def _sign_typed_claims(claims: dict, signer, token_type: str, kid: str = "legacy") -> str:
+    if not kid or len(kid) > 128:
+        raise ValueError("Invalid signing key ID")
+    header = {"alg": "EdDSA", "kid": kid, "typ": token_type, "v": 1}
     signing_input = f"{_b64e(_canonical_json(header))}.{_b64e(_canonical_json(claims))}"
-    signature = private_key.sign(signing_input.encode("ascii"))
+    signature = signer.sign(signing_input.encode("ascii"))
     return f"{signing_input}.{_b64e(signature)}"
 
 
-def _verify_typed_token(token: str, public_key: Ed25519PublicKey, token_type: str) -> dict:
+def _verify_typed_token(token: str, public_key, token_type: str) -> dict:
     try:
         header_part, claims_part, signature_part = token.split(".")
         signing_input = f"{header_part}.{claims_part}".encode("ascii")
         header = json.loads(_b64d(header_part))
         claims = json.loads(_b64d(claims_part))
-        if header != {"alg": "EdDSA", "typ": token_type, "v": 1}:
+        legacy_header = {"alg": "EdDSA", "typ": token_type, "v": 1}
+        if header == legacy_header:
+            kid = "legacy"
+        elif (
+            isinstance(header, dict)
+            and set(header) == {"alg", "kid", "typ", "v"}
+            and header["alg"] == "EdDSA"
+            and header["typ"] == token_type
+            and header["v"] == 1
+            and isinstance(header["kid"], str)
+            and header["kid"]
+        ):
+            kid = header["kid"]
+        else:
             raise LicenseTokenError("Unsupported token header")
         if not isinstance(claims, dict):
             raise LicenseTokenError("Invalid claims")
-        public_key.verify(_b64d(signature_part), signing_input)
+        if isinstance(public_key, Mapping):
+            selected_key = public_key.get(kid)
+            if selected_key is None:
+                raise LicenseTokenError("Unknown signing key ID")
+        else:
+            selected_key = public_key
+        selected_key.verify(_b64d(signature_part), signing_input)
         return claims
     except LicenseTokenError:
         raise
@@ -65,19 +150,19 @@ def _verify_typed_token(token: str, public_key: Ed25519PublicKey, token_type: st
         raise LicenseTokenError("Malformed token or invalid signature") from exc
 
 
-def sign_claims(claims: dict, private_key: Ed25519PrivateKey) -> str:
-    return _sign_typed_claims(claims, private_key, "LGT")
+def sign_claims(claims: dict, private_key, kid: str = "legacy") -> str:
+    return _sign_typed_claims(claims, private_key, "LGT", kid)
 
 
-def verify_token(token: str, public_key: Ed25519PublicKey) -> dict:
+def verify_token(token: str, public_key) -> dict:
     return _verify_typed_token(token, public_key, "LGT")
 
 
-def sign_offline_lease(claims: dict, private_key: Ed25519PrivateKey) -> str:
-    return _sign_typed_claims(claims, private_key, "LGL")
+def sign_offline_lease(claims: dict, private_key, kid: str = "legacy") -> str:
+    return _sign_typed_claims(claims, private_key, "LGL", kid)
 
 
-def verify_offline_lease_signature(token: str, public_key: Ed25519PublicKey) -> dict:
+def verify_offline_lease_signature(token: str, public_key) -> dict:
     return _verify_typed_token(token, public_key, "LGL")
 
 
@@ -104,7 +189,7 @@ def verify_installation_proof(public_key_b64: str, signature_b64: str, message: 
 
 def validate_offline_lease(
     token: str, installation_id: str, installation_public_key_b64: str,
-    verification_public_key: Ed25519PublicKey, expected_issuer: str,
+    verification_public_key, expected_issuer: str,
     expected_audience: str, now: int | None = None,
 ) -> tuple[bool, str, dict | None]:
     """Client-side validation; compare the public key derived from locally-held private key."""
