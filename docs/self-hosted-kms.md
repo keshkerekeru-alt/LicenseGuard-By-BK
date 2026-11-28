@@ -1,0 +1,37 @@
+# Self-hosted KMS
+
+LicenseGuard includes an initial database-backed key manager. It provides AES-256-GCM envelope encryption and Ed25519 signing keys protected by a master key supplied outside the database.
+
+## Trust boundary
+
+- Set `LICENSEGUARD_KMS_MASTER_KEY` to a base64-encoded, cryptographically random 32-byte value in the deployment secret manager.
+- Generate a candidate value with `python -c "from app.kms import generate_master_key; print(generate_master_key())"` in a trusted environment. Do not commit it, put it in source control, or send it in chat.
+- The master key is not stored in PostgreSQL. Loss of the master key makes wrapped keys unrecoverable; maintain a protected offline backup and a documented recovery procedure.
+- The database stores only wrapped key material. AES-GCM uses a fresh 96-bit nonce and authenticated key identity/type metadata.
+- PostgreSQL stores metadata in the `private.licenseguard_kms_keys` schema with RLS enabled. The application database role must be allowed to create/use that schema and table.
+- Application processes unwrap signing keys in memory to perform Ed25519 signing. This is a self-hosted software KMS, not a hardware security module; host compromise or access to both the master key and database can expose key material.
+
+## Configuration
+
+`LICENSEGUARD_KMS_MASTER_KEY` enables the key-management endpoints. To use a managed Ed25519 key for license issuance, additionally set:
+
+- `LICENSE_SIGNING_KMS_KEY_ID`: the selected active key ID.
+- `LICENSE_SIGNING_KID`: the token header key ID.
+- `LICENSE_VERIFY_KEYS_JSON`: JSON object mapping key IDs to public PEM values, including the selected key.
+
+The signing key ID in the database is separate from the token's `kid`. Keep them mapped deliberately. The existing local PEM and AWS KMS signing paths remain available when `LICENSE_SIGNING_KMS_KEY_ID` is unset.
+
+## Administrator endpoints
+
+All endpoints require `admin:manage` and both `X-Admin-API-Key` and `X-Admin-TOTP`.
+
+- `GET /v1/admin/kms/keys` — list key metadata; private material is never returned.
+- `POST /v1/admin/kms/signing-keys` — create an Ed25519 signing key and return its public PEM once.
+- `POST /v1/admin/kms/encryption-keys` — create an AES-256-GCM key.
+- `PATCH /v1/admin/kms/keys/{key_id}` — set `active`, `verify_only`, or `disabled`.
+
+A signing-key rotation must be staged: create the new key, add its public PEM to the verification keyring, deploy the updated keyring, then set `LICENSE_SIGNING_KMS_KEY_ID` and `LICENSE_SIGNING_KID` to the new key values. Keep the previous public key in the verification keyring so previously issued licenses continue to verify. Only after confirming the new signer and verification path should the old private key be moved to `verify_only` or `disabled`.
+
+## Current limitations
+
+This is the first self-hosted KMS implementation. It does not claim HSM-grade isolation, remote attestation, quorum authorization, automated master-key rewrapping, or zero-downtime automatic rotation. Production use requires external master-key backup, restricted database access, host hardening, monitoring, and tested recovery procedures.
