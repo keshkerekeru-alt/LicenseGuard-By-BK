@@ -206,6 +206,7 @@ def metrics(authorization: str = Header(default="")):
 async def readiness():
     # Report only the failing dependency category; never expose connection strings or secrets.
     try:
+        db.initialize_database()
         db.check_database_connection()
     except Exception as exc:
         raise HTTPException(status_code=503, detail="database_unavailable") from exc
