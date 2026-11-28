@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app import admin_auth
 from app.admin_auth import authenticate_admin, _totp_code, verify_totp
 
-SECRET = "JBSWY3DPEHPK3PXP"
+SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 TEST_TIME = 1_700_000_000
 
 
