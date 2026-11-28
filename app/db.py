@@ -344,7 +344,27 @@ def _initialize_postgres(connection):
         connection.execute(statement)
 
 
-def initialize_database():
+def _verify_postgres_schema(connection):
+    """Verify an owner-run migration has prepared the schema; never mutate it."""
+    row = connection.execute(
+        "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
+    ).fetchone()
+    version = int(row["version"] if isinstance(row, dict) else row[0])
+    if version < 5:
+        raise RuntimeError("database_schema_not_migrated")
+    required = (
+        "licenses", "activations", "activation_challenges", "admin_totp_uses",
+        "admin_credentials", "audit_events", "audit_outbox",
+    )
+    for table in required:
+        found = connection.execute("SELECT to_regclass(?) AS object_name", (f"public.{table}",)).fetchone()
+        value = found["object_name"] if isinstance(found, dict) else found[0]
+        if value is None:
+            raise RuntimeError("database_schema_incomplete")
+
+
+def initialize_database(force_migrate: bool = False):
+    """Prepare local/dev schemas; production runtime only verifies owner-run migrations."""
     target = _target_key()
     if target in _initialized_targets:
         return
@@ -353,15 +373,19 @@ def initialize_database():
             return
         with _connection() as connection:
             if _backend() == "postgres":
-                # Serialize first-start schema creation across application workers.
-                connection.execute("BEGIN")
-                connection.execute("SELECT pg_advisory_xact_lock(724193018)")
-                try:
-                    _initialize_postgres(connection)
-                    connection.commit()
-                except Exception:
-                    connection.rollback()
-                    raise
+                is_production = settings.environment.strip().lower() in {"production", "prod"}
+                if is_production and not force_migrate:
+                    _verify_postgres_schema(connection)
+                else:
+                    # Explicit migrations are serialized across concurrent deploy workers.
+                    connection.execute("BEGIN")
+                    connection.execute("SELECT pg_advisory_xact_lock(724193018)")
+                    try:
+                        _initialize_postgres(connection)
+                        connection.commit()
+                    except Exception:
+                        connection.rollback()
+                        raise
             else:
                 _initialize_sqlite(connection)
         _initialized_targets.add(target)
@@ -919,9 +943,9 @@ def get_activation_for_lease(license_id: str, installation_id: str):
 
 
 
-def initialize_kms_schema():
-    """Create the private key metadata table; private key bytes are always wrapped."""
-    initialize_database()
+def initialize_kms_schema(force_migrate: bool = False):
+    """Prepare KMS metadata in dev/migrations; production runtime only verifies it."""
+    initialize_database(force_migrate=force_migrate)
     target = _target_key()
     if target in _kms_initialized_targets:
         return
@@ -930,6 +954,16 @@ def initialize_kms_schema():
             return
         with _connection() as connection:
             if _backend() == "postgres":
+                is_production = settings.environment.strip().lower() in {"production", "prod"}
+                if is_production and not force_migrate:
+                    row = connection.execute(
+                        "SELECT to_regclass('private.licenseguard_kms_keys') AS object_name"
+                    ).fetchone()
+                    value = row["object_name"] if isinstance(row, dict) else row[0]
+                    if value is None:
+                        raise RuntimeError("kms_schema_not_migrated")
+                    _kms_initialized_targets.add(target)
+                    return
                 connection.execute("CREATE SCHEMA IF NOT EXISTS private")
                 connection.execute("""CREATE TABLE IF NOT EXISTS private.licenseguard_kms_keys (
                     key_id TEXT PRIMARY KEY,
