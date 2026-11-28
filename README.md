@@ -45,7 +45,7 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
 - `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)
 
-All privileged administrator endpoints require a six-digit TOTP code in `X-Admin-TOTP`. Codes use 30-second steps and accept a one-step clock-skew window. The authenticator app is enrolled using the provisioning URI from `scripts/generate_admin_totp.py`. Keep the TOTP secret separate from the API key. All `/v1/*` API paths are limited per source IP. Defaults are 60 requests per 60-second fixed window. A rejected request receives HTTP `429` and a `Retry-After` header. `/health` is excluded.
+All privileged administrator endpoints require a six-digit TOTP code in `X-Admin-TOTP`. Codes use 30-second steps, accept a one-step clock-skew window, and each accepted time step can be used only once per administrator key. The authenticator app is enrolled using the provisioning URI from `scripts/generate_admin_totp.py`. Keep the TOTP secret separate from the API key. All `/v1/*` API paths are limited per source IP. Defaults are 60 requests per 60-second fixed window. A rejected request receives HTTP `429` and a `Retry-After` header. `/health` is excluded.
 
 Example issue request:
 
