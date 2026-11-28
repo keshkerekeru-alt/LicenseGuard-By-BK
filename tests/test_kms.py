@@ -101,5 +101,6 @@ def test_sqlite_vault_persists_only_wrapped_key_material(monkeypatch, tmp_path):
     assert record["key_type"] == "AES-256-GCM"
     assert record["status"] == "active"
     assert record["wrapped_private_key"]
+    assert b"persisted vault test" not in record["wrapped_private_key"].encode()
     ciphertext = manager.encrypt(key_id, b"persisted vault test")
     assert manager.decrypt(key_id, ciphertext) == b"persisted vault test"
