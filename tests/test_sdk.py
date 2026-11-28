@@ -52,6 +52,26 @@ def test_sdk_activation_signature_matches_server_protocol():
     assert not verify_installation_proof(identity.public_key, signature, message + "tampered")
 
 
+def test_sdk_device_management_uses_admin_headers_and_encoded_path():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"deactivated": True, "reason": "deactivated"})
+
+    with LicenseGuardClient("https://license.example", transport=httpx.MockTransport(handler)) as client:
+        result = client.deactivate_device(
+            "license/with slash",
+            "installation-device-0001",
+            admin_api_key="admin-secret",
+            admin_totp="123456",
+        )
+    assert result["deactivated"] is True
+    assert seen[0].url.path == "/v1/licenses/license%2Fwith%20slash/devices/installation-device-0001/deactivate"
+    assert seen[0].headers["x-admin-api-key"] == "admin-secret"
+    assert seen[0].headers["x-admin-totp"] == "123456"
+
+
 def test_sdk_error_does_not_leak_response_body_or_credentials():
     def handler(request):
         return httpx.Response(403, json={"detail": "sensitive server diagnostic"})
