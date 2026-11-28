@@ -144,9 +144,18 @@ def _initialize_sqlite(connection):
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(activations)")}
     if "public_key" not in columns:
         connection.execute("ALTER TABLE activations ADD COLUMN public_key TEXT")
+    if "revoked_at" not in columns:
+        connection.execute("ALTER TABLE activations ADD COLUMN revoked_at INTEGER")
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_activations_license_status ON activations(license_id, revoked_at)"
+    )
     connection.execute(
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
         (1,),
+    )
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
+        (2,),
     )
 
 
@@ -186,6 +195,11 @@ def _initialize_postgres(connection):
         "CREATE INDEX IF NOT EXISTS idx_challenges_expiry ON activation_challenges(expires_at)",
         "CREATE INDEX IF NOT EXISTS idx_audit_events_time ON audit_events(occurred_at DESC, event_id DESC)",
         "ALTER TABLE activations ADD COLUMN IF NOT EXISTS public_key TEXT",
+        "ALTER TABLE activations ADD COLUMN IF NOT EXISTS revoked_at BIGINT",
+        "CREATE INDEX IF NOT EXISTS idx_activations_license_status ON activations(license_id, revoked_at)",
+        """INSERT INTO schema_migrations(version, applied_at)
+           VALUES (2, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT(version) DO NOTHING""",
         """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
            RETURNS trigger LANGUAGE plpgsql AS $$
            BEGIN
@@ -352,7 +366,7 @@ def bind_device(license_id: str, installation_id: str, public_key: str,
             return False, "expired", None
 
         existing = connection.execute(
-            """SELECT activation_id, public_key FROM activations
+            """SELECT activation_id, public_key, revoked_at FROM activations
                WHERE license_id = ? AND installation_id = ?""",
             (license_id, installation_id),
         ).fetchone()
@@ -361,9 +375,11 @@ def bind_device(license_id: str, installation_id: str, public_key: str,
                 connection.rollback()
                 return False, "installation_key_mismatch", None
             connection.execute(
-                """UPDATE activations SET public_key = ?, last_seen_at = ?
+                """UPDATE activations
+                   SET public_key = ?, last_seen_at = ?, revoked_at = NULL,
+                       activated_at = CASE WHEN revoked_at IS NULL THEN activated_at ELSE ? END
                    WHERE license_id = ? AND installation_id = ?""",
-                (public_key, now, license_id, installation_id),
+                (public_key, now, now, license_id, installation_id),
             )
             connection.execute(
                 "UPDATE activation_challenges SET consumed_at = ? WHERE challenge_id = ?",
@@ -373,7 +389,7 @@ def bind_device(license_id: str, installation_id: str, public_key: str,
             return True, "already_bound", existing["activation_id"]
 
         count = connection.execute(
-            "SELECT COUNT(*) AS n FROM activations WHERE license_id = ?",
+            "SELECT COUNT(*) AS n FROM activations WHERE license_id = ? AND revoked_at IS NULL",
             (license_id,),
         ).fetchone()["n"]
         if count >= license_row["max_devices"]:
@@ -415,13 +431,16 @@ def activate_device(license_id: str, installation_id: str, now: int):
             connection.rollback()
             return False, "expired", None
         existing = connection.execute(
-            "SELECT activation_id FROM activations WHERE license_id = ? AND installation_id = ?",
+            "SELECT activation_id, revoked_at FROM activations WHERE license_id = ? AND installation_id = ?",
             (license_id, installation_id),
         ).fetchone()
         if existing:
             connection.execute(
-                "UPDATE activations SET last_seen_at = ? WHERE license_id = ? AND installation_id = ?",
-                (now, license_id, installation_id),
+                """UPDATE activations
+                   SET last_seen_at = ?, revoked_at = NULL,
+                       activated_at = CASE WHEN revoked_at IS NULL THEN activated_at ELSE ? END
+                   WHERE license_id = ? AND installation_id = ?""",
+                (now, now, license_id, installation_id),
             )
             connection.commit()
             return True, "already_activated", existing["activation_id"]
@@ -441,6 +460,45 @@ def activate_device(license_id: str, installation_id: str, now: int):
         connection.commit()
         return True, "activated", activation_id
 
+
+
+def deactivate_device(license_id: str, installation_id: str, now: int):
+    """Release a device seat while retaining a revocation tombstone for auditability."""
+    initialize_database()
+    with _connection() as connection:
+        _begin_write(connection)
+        _lock_license_row(connection, license_id)
+        row = connection.execute(
+            """SELECT activation_id, revoked_at FROM activations
+               WHERE license_id = ? AND installation_id = ?""",
+            (license_id, installation_id),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return False, "device_not_found", None
+        if row["revoked_at"] is not None:
+            connection.rollback()
+            return False, "already_deactivated", row["activation_id"]
+        connection.execute(
+            """UPDATE activations SET revoked_at = ?
+               WHERE license_id = ? AND installation_id = ? AND revoked_at IS NULL""",
+            (now, license_id, installation_id),
+        )
+        connection.commit()
+        return True, "deactivated", row["activation_id"]
+
+
+def list_license_devices(license_id: str):
+    """List active and deactivated device bindings without exposing public keys."""
+    initialize_database()
+    with _connection() as connection:
+        rows = connection.execute(
+            """SELECT activation_id, installation_id, activated_at, last_seen_at, revoked_at
+               FROM activations WHERE license_id = ?
+               ORDER BY activated_at DESC, activation_id DESC""",
+            (license_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 def revoke_license(license_id: str, now: int):
     initialize_database()
@@ -530,7 +588,8 @@ def get_activation_for_lease(license_id: str, installation_id: str):
             """SELECT a.public_key, l.product_id, l.revoked_at, l.expires_at
                FROM activations AS a
                JOIN licenses AS l ON l.license_id = a.license_id
-               WHERE a.license_id = ? AND a.installation_id = ?""",
+               WHERE a.license_id = ? AND a.installation_id = ?
+                 AND a.revoked_at IS NULL""",
             (license_id, installation_id),
         ).fetchone()
         return dict(row) if row else None
