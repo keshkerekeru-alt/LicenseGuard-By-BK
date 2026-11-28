@@ -108,3 +108,16 @@ def test_kms_api_returns_safe_storage_error(monkeypatch):
     )
     assert response.status_code == 503
     assert response.json()["detail"] == "kms_storage_unavailable"
+
+
+def test_kms_admin_routes_reject_requests_without_real_admin_auth(monkeypatch):
+    # Do not stub authenticate_admin here: exercise the route's actual auth boundary.
+    monkeypatch.setattr(main.settings, "admin_api_keys_json", "")
+    monkeypatch.setattr(main.settings, "admin_api_key", "change-me")
+    monkeypatch.setattr(main.settings, "admin_totp_secret", "")
+    client = TestClient(main.app)
+
+    response = client.get("/v1/admin/kms/keys")
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Unauthorized"
