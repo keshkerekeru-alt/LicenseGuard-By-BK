@@ -20,6 +20,7 @@ def export_audit_events(output: Path, batch_size: int = 1000):
         raise FileExistsError("Export or manifest already exists; choose a new output path")
     high_water = db.max_audit_event_id()
     cursor = 0
+    first_event_id = None
     count = 0
     digest = hashlib.sha256()
     try:
@@ -34,6 +35,8 @@ def export_audit_events(output: Path, batch_size: int = 1000):
                     stream.write(line)
                     digest.update(line)
                     cursor = event["event_id"]
+                    if first_event_id is None:
+                        first_event_id = cursor
                     count += 1
             stream.flush()
             os.fsync(stream.fileno())
@@ -42,7 +45,7 @@ def export_audit_events(output: Path, batch_size: int = 1000):
             "created_at": datetime.now(timezone.utc).isoformat(),
             "file": output.name,
             "events": count,
-            "first_event_id": None if count == 0 else None,
+            "first_event_id": first_event_id,
             "last_event_id": cursor if count else None,
             "high_water_event_id": high_water,
             "sha256": digest.hexdigest(),
