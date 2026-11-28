@@ -15,7 +15,7 @@ def _code():
     return _totp_code(SECRET, TEST_TIME // 30)
 
 
-def _configure(monkeypatch, key, roles):
+def _configure(monkeypatch, key, roles, tmp_path):
     digest = hashlib.sha256(key.encode()).hexdigest()
     config = {
         "operator-a": {
@@ -27,11 +27,12 @@ def _configure(monkeypatch, key, roles):
     monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", json.dumps(config))
     monkeypatch.setattr(admin_auth.settings, "admin_api_key", "change-me")
     monkeypatch.setattr(admin_auth.settings, "admin_totp_secret", "")
+    monkeypatch.setattr(admin_auth.db.settings, "database_path", str(tmp_path / "admin.sqlite3"))
     monkeypatch.setattr(admin_auth.time, "time", lambda: TEST_TIME)
 
 
-def test_scoped_admin_key_allows_only_assigned_role(monkeypatch):
-    _configure(monkeypatch, "a-long-random-admin-secret", ["license:issue"])
+def test_scoped_admin_key_allows_only_assigned_role(monkeypatch, tmp_path):
+    _configure(monkeypatch, "a-long-random-admin-secret", ["license:issue"], tmp_path)
     principal = authenticate_admin("a-long-random-admin-secret", "license:issue", _code())
     assert principal.key_id == "operator-a"
     assert principal.roles == frozenset({"license:issue"})
@@ -40,29 +41,30 @@ def test_scoped_admin_key_allows_only_assigned_role(monkeypatch):
     assert exc.value.status_code == 403
 
 
-def test_unknown_key_is_rejected(monkeypatch):
-    _configure(monkeypatch, "known-secret", ["*"])
+def test_unknown_key_is_rejected(monkeypatch, tmp_path):
+    _configure(monkeypatch, "known-secret", ["*"], tmp_path)
     with pytest.raises(HTTPException) as exc:
         authenticate_admin("wrong-secret", "license:issue", _code())
     assert exc.value.status_code == 401
 
 
-def test_wildcard_role_is_super_admin(monkeypatch):
-    _configure(monkeypatch, "root-secret", ["*"])
+def test_wildcard_role_is_super_admin(monkeypatch, tmp_path):
+    _configure(monkeypatch, "root-secret", ["*"], tmp_path)
     principal = authenticate_admin("root-secret", "audit:read", _code())
     assert principal.key_id == "operator-a"
 
 
-def test_legacy_admin_key_requires_mfa(monkeypatch):
+def test_legacy_admin_key_requires_mfa(monkeypatch, tmp_path):
     monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", "")
     monkeypatch.setattr(admin_auth.settings, "admin_api_key", "legacy-secret")
     monkeypatch.setattr(admin_auth.settings, "admin_totp_secret", SECRET)
+    monkeypatch.setattr(admin_auth.db.settings, "database_path", str(tmp_path / "legacy.sqlite3"))
     monkeypatch.setattr(admin_auth.time, "time", lambda: TEST_TIME)
     assert authenticate_admin("legacy-secret", "license:revoke", _code()).key_id == "legacy-admin"
 
 
-def test_missing_or_invalid_totp_is_rejected(monkeypatch):
-    _configure(monkeypatch, "known-secret", ["*"])
+def test_missing_or_invalid_totp_is_rejected(monkeypatch, tmp_path):
+    _configure(monkeypatch, "known-secret", ["*"], tmp_path)
     with pytest.raises(HTTPException) as exc:
         authenticate_admin("known-secret", "license:issue", "123456")
     assert exc.value.status_code == 401
@@ -79,3 +81,12 @@ def test_invalid_admin_key_configuration_fails_closed(monkeypatch):
     monkeypatch.setattr(admin_auth.settings, "admin_api_keys_json", "{bad")
     with pytest.raises(RuntimeError):
         authenticate_admin("secret", "license:issue", "123456")
+
+
+
+def test_same_totp_step_cannot_be_reused(monkeypatch, tmp_path):
+    _configure(monkeypatch, "one-time-secret", ["*"], tmp_path)
+    assert authenticate_admin("one-time-secret", "audit:read", _code()).key_id == "operator-a"
+    with pytest.raises(HTTPException) as exc:
+        authenticate_admin("one-time-secret", "audit:read", _code())
+    assert exc.value.status_code == 401
