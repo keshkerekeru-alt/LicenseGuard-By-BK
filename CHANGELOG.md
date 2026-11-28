@@ -7,6 +7,9 @@ This project is under active development. Until the first versioned release is p
 ## Unreleased
 
 - Added a one-time scoped administrator credential generator for API keys, SHA-256 digests, and TOTP enrollment.
+- Hardened administrator configuration parsing to reject unknown/empty/duplicate roles and invalid key IDs before authorization.
+- Repaired README formatting and aligned the roadmap with implemented license lifecycle features.
+- Added CI verification that the standalone Python SDK installs and imports as a package.
 
 - Ed25519-signed license issuance and verification with key IDs and verification keyring support.
 - TOTP-protected, role-scoped administrator operations.
