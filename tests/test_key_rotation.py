@@ -52,9 +52,17 @@ def test_verification_keyring_loads_multiple_public_keys():
     assert verify_token(sign_claims(claims(), old_key, "old"), ring)["product_id"] == "demo"
 
 
-def test_legacy_token_header_remains_verifiable():
+def test_legacy_token_header_without_kid_remains_verifiable():
     key = Ed25519PrivateKey.generate()
-    token = sign_claims(claims(), key, kid="legacy")
+    header = base64.urlsafe_b64encode(
+        json.dumps({"alg": "EdDSA", "typ": "LGT", "v": 1}, separators=(",", ":"), sort_keys=True).encode()
+    ).rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(
+        json.dumps(claims(), separators=(",", ":"), sort_keys=True).encode()
+    ).rstrip(b"=").decode()
+    signing_input = f"{header}.{payload}".encode("ascii")
+    signature = base64.urlsafe_b64encode(key.sign(signing_input)).rstrip(b"=").decode()
+    token = f"{header}.{payload}.{signature}"
     assert verify_token(token, {"legacy": key.public_key()})["product_id"] == "demo"
 
 
