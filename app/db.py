@@ -279,14 +279,14 @@ def _initialize_postgres(connection):
            VALUES (2, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
         """CREATE OR REPLACE FUNCTION licenseguard_enqueue_audit_delivery()
-           RETURNS trigger LANGUAGE plpgsql AS $
+           RETURNS trigger LANGUAGE plpgsql AS $body$
            BEGIN
                INSERT INTO audit_outbox(event_id, next_attempt_at)
                VALUES (NEW.event_id, NEW.occurred_at);
                RETURN NEW;
            END;
            $""",
-        """DO $
+        """DO $body$
            BEGIN
              IF NOT EXISTS (
                SELECT 1 FROM pg_trigger
@@ -300,7 +300,7 @@ def _initialize_postgres(connection):
            END;
            $""",
         """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
-           RETURNS trigger LANGUAGE plpgsql AS $
+           RETURNS trigger LANGUAGE plpgsql AS $body$
            BEGIN
                RAISE EXCEPTION 'audit_events are append-only';
            END;
