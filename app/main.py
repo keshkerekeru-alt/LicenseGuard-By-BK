@@ -20,19 +20,15 @@ from .schemas import (
 )
 from .service import issue_license, verify_license
 from .rate_limit import InMemoryRateLimitMiddleware
+from .admin_auth import authenticate_admin
 
-app = FastAPI(title=settings.app_name, version="0.4.0", description="Ed25519-backed software license service")
+app = FastAPI(title=settings.app_name, version="0.5.0", description="Ed25519-backed software license service")
 app.add_middleware(
     InMemoryRateLimitMiddleware,
     requests=settings.rate_limit_requests,
     window_seconds=settings.rate_limit_window_seconds,
     max_clients=settings.rate_limit_max_clients,
 )
-
-
-def require_admin(provided_key: str):
-    if not settings.admin_api_key or settings.admin_api_key == "change-me" or provided_key != settings.admin_api_key:
-        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 @app.get("/health")
@@ -42,12 +38,12 @@ def health():
 
 @app.post("/v1/licenses/issue", response_model=IssueLicenseResponse)
 def issue(request: IssueLicenseRequest, x_admin_api_key: str = Header(default="")):
-    require_admin(x_admin_api_key)
+    principal = authenticate_admin(x_admin_api_key, "license:issue")
     try:
         token, token_id, expires_at = issue_license(request)
         db.record_audit_event(
             "license.issued", "success", int(time.time()), license_id=token_id,
-            details={"product_id": request.product_id, "max_devices": request.max_devices},
+            details={"product_id": request.product_id, "max_devices": request.max_devices, "admin_id": principal.key_id},
         )
         return IssueLicenseResponse(token=token, token_id=token_id, expires_at=expires_at)
     except RuntimeError as exc:
@@ -139,12 +135,13 @@ def activate(request: ActivateDeviceRequest):
 
 @app.post("/v1/licenses/{license_id}/revoke")
 def revoke(license_id: str, x_admin_api_key: str = Header(default="")):
-    require_admin(x_admin_api_key)
+    principal = authenticate_admin(x_admin_api_key, "license:revoke")
     try:
         if not db.revoke_license(license_id, int(time.time())):
             raise HTTPException(status_code=404, detail="License not found")
         db.record_audit_event(
-            "license.revoked", "success", int(time.time()), license_id=license_id
+            "license.revoked", "success", int(time.time()), license_id=license_id,
+            details={"admin_id": principal.key_id}
         )
         return {"revoked": True, "license_id": license_id}
     except HTTPException:
@@ -160,7 +157,7 @@ def audit_events(
     before_event_id: int | None = None,
     x_admin_api_key: str = Header(default=""),
 ):
-    require_admin(x_admin_api_key)
+    authenticate_admin(x_admin_api_key, "audit:read")
     if limit < 1 or limit > 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
     if before_event_id is not None and before_event_id < 1:
