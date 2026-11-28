@@ -19,8 +19,15 @@ from .schemas import (
     AuditEventsResponse,
 )
 from .service import issue_license, verify_license
+from .rate_limit import InMemoryRateLimitMiddleware
 
-app = FastAPI(title=settings.app_name, version="0.3.0", description="Ed25519-backed software license service")
+app = FastAPI(title=settings.app_name, version="0.4.0", description="Ed25519-backed software license service")
+app.add_middleware(
+    InMemoryRateLimitMiddleware,
+    requests=settings.rate_limit_requests,
+    window_seconds=settings.rate_limit_window_seconds,
+    max_clients=settings.rate_limit_max_clients,
+)
 
 
 def require_admin(provided_key: str):
