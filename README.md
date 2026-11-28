@@ -1,15 +1,17 @@
 # LicenseGuard AI
 
-Secure software-license issuance and verification starter.
+Secure software-license issuance, verification, device activation, and revocation starter.
 
 ## Security model
 
 - Ed25519 signatures; the private signing key stays on the server.
 - Client applications receive only the public verification key.
-- Signed license claims include issuer, audience, subject, token ID, validity window, product, features, device limit, and schema version.
-- Issuance is protected by an administrative API key.
-- Verification is public and does not expose signing operations.
-- This is a starter implementation, not a claim of unbreakable DRM. Offline revocation cannot take effect until a client reconnects or its offline lease expires.
+- Signed claims include issuer, audience, subject, token ID, validity window, product, features, device limit, and schema version.
+- Issuance and revocation require the administrative API key.
+- License records and device activations are persisted in SQLite for this MVP.
+- Activation seat allocation uses a SQLite write transaction to prevent concurrent requests from exceeding the device limit.
+- Online verification checks the server-side license record and revocation state.
+- This is a starter implementation, not unbreakable DRM. Offline revocation cannot take effect until a client reconnects or its offline lease expires.
 
 ## Quick start
 
@@ -23,7 +25,7 @@ cp .env.example .env
 python scripts/generate_keys.py
 ```
 
-Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. Set a long random `ADMIN_API_KEY`.
+Set `LICENSE_SIGNING_PRIVATE_KEY` and `LICENSE_VERIFY_PUBLIC_KEY` in `.env` from the generated output. Set a long random `ADMIN_API_KEY`. The SQLite database path defaults to `.licenseguard.sqlite3`.
 
 Run:
 
@@ -37,7 +39,9 @@ API docs: http://127.0.0.1:8000/docs
 
 - `GET /health` — health check
 - `POST /v1/licenses/issue` — issue a signed license (requires `X-Admin-API-Key`)
-- `POST /v1/licenses/verify` — verify signature and claims
+- `POST /v1/licenses/verify` — verify signature, claims, database record, and revocation status
+- `POST /v1/licenses/activate` — activate an installation and enforce the device-seat limit
+- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `X-Admin-API-Key`)
 
 Example issue request:
 
@@ -52,11 +56,22 @@ Example issue request:
 }
 ```
 
-The returned token is a compact three-part EdDSA token. Treat it as a bearer credential.
+Example activation request:
+
+```json
+{
+  "token": "<signed-license-token>",
+  "installation_id": "random-stable-installation-id"
+}
+```
+
+Generate a random installation ID per app installation and store it using the operating system's secure storage where available. Do not treat MAC addresses, IP addresses, CPU serial numbers, or other spoofable hardware identifiers as the sole identity factor.
+
+The returned license token is a bearer credential. Do not expose it in logs or support tickets.
 
 ## Configuration
 
-See `.env.example`. Never commit real private keys, API keys, or production secrets. In production, load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, apply rate limits, persist audit events, and use a transactional database for activation-seat enforcement.
+See `.env.example`. Never commit real private keys, API keys, or production secrets. In production, load signing keys from a KMS/HSM or secret manager, use HTTPS, rotate credentials, apply rate limits, persist audit events, and use PostgreSQL with appropriate transaction isolation/locking for multi-instance deployment.
 
 ## Development
 
@@ -66,9 +81,9 @@ pytest
 
 ## Current scope / next milestones
 
-1. Add transactional activation and device-seat management.
-2. Add revocation registry and bounded offline leases.
-3. Add admin RBAC/MFA, audit log storage, rate limiting, and key rotation.
-4. Add client SDK examples and packaging / tamper-resistance guidance.
+1. Add admin RBAC/MFA, audit log storage, and rate limiting.
+2. Add bounded offline leases and client SDK examples.
+3. Add key rotation, PostgreSQL migrations, operational monitoring, and deployment hardening.
+4. Add packaging and layered tamper-resistance guidance.
 
 Only use this software to protect software and systems you own or are authorized to administer.
