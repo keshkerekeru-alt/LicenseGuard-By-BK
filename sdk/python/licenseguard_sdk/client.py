@@ -32,7 +32,7 @@ class InstallationIdentity:
             encoding=serialization.Encoding.Raw,
             format=serialization.PublicFormat.Raw,
         )
-        return cls(private_key=private_bytes, public_key=base64.b64encode(public_bytes).decode("ascii"))
+        return cls(private_key=private_bytes, public_key=base64.urlsafe_b64encode(public_bytes).rstrip(b"=").decode("ascii"))
 
     def activation_signature(
         self, challenge_id: str, nonce: str, license_id: str, installation_id: str
@@ -45,7 +45,7 @@ class InstallationIdentity:
             license_id,
             installation_id,
         )).encode("utf-8")
-        return base64.b64encode(key.sign(message)).decode("ascii")
+        return base64.urlsafe_b64encode(key.sign(message)).rstrip(b"=").decode("ascii")
 
 
 class LicenseGuardClient:
