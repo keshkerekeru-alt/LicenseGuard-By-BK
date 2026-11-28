@@ -1,13 +1,28 @@
+import hashlib
 import json
 import threading
 import time
 
+from redis.asyncio import Redis
+
+
+_FIXED_WINDOW_SCRIPT = """
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('TTL', KEYS[1])
+return {count, ttl}
+"""
+
 
 class InMemoryRateLimitMiddleware:
-    """Per-client fixed-window API limiter for a single application process.
+    """Fixed-window limiter with optional shared Redis storage.
 
-    Forwarded headers are deliberately ignored. Put a trusted proxy in front
-    of the app and configure that proxy to enforce client-IP limits in production.
+    Redis operations are atomic through Lua. If Redis is unavailable, the
+    middleware falls back to a bounded process-local limiter. Forwarded
+    headers are deliberately ignored; trust proxy IPs only at a configured,
+    trusted reverse proxy that strips and rewrites those headers.
     """
 
     def __init__(
@@ -17,14 +32,20 @@ class InMemoryRateLimitMiddleware:
         window_seconds: int = 60,
         max_clients: int = 10_000,
         clock=time.monotonic,
+        redis_url: str = "",
+        redis_key_prefix: str = "licenseguard:ratelimit:",
     ):
         if requests < 1 or window_seconds < 1 or max_clients < 1:
             raise ValueError("rate-limit settings must be positive")
+        if not redis_key_prefix or len(redis_key_prefix) > 128:
+            raise ValueError("rate-limit Redis key prefix must be 1-128 characters")
         self.app = app
         self.requests = requests
         self.window_seconds = window_seconds
         self.max_clients = max_clients
         self.clock = clock
+        self.redis_key_prefix = redis_key_prefix
+        self._redis = Redis.from_url(redis_url, decode_responses=False) if redis_url else None
         self._lock = threading.Lock()
         self._buckets: dict[str, tuple[float, int]] = {}
 
@@ -56,6 +77,18 @@ class InMemoryRateLimitMiddleware:
             self._buckets[client_ip] = (started, count + 1)
             return True, 0
 
+    async def _check_redis(self, client_ip: str) -> tuple[bool, int]:
+        # Hash client identifiers so raw IPs are not stored in Redis key names.
+        client_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+        key = f"{self.redis_key_prefix}{client_hash}"
+        count, ttl = await self._redis.eval(
+            _FIXED_WINDOW_SCRIPT, 1, key, self.window_seconds
+        )
+        count, ttl = int(count), int(ttl)
+        if count > self.requests:
+            return False, max(1, ttl)
+        return True, 0
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope.get("path", "").startswith("/v1/"):
             await self.app(scope, receive, send)
@@ -63,7 +96,16 @@ class InMemoryRateLimitMiddleware:
 
         client = scope.get("client")
         client_ip = client[0] if client else "unknown"
-        allowed, retry_after = self._check(client_ip)
+        try:
+            if self._redis is not None:
+                allowed, retry_after = await self._check_redis(client_ip)
+            else:
+                allowed, retry_after = self._check(client_ip)
+        except Exception:
+            # Preserve API availability during Redis outages, with the
+            # documented limitation that local counters are per process.
+            allowed, retry_after = self._check(client_ip)
+
         if not allowed:
             body = json.dumps({"detail": "Rate limit exceeded"}).encode("utf-8")
             headers = [
