@@ -77,3 +77,29 @@ def test_challenge_is_single_use(tmp_path, monkeypatch):
     )
     assert not ok and reason == "challenge_already_used"
     assert activation_id is None
+
+
+
+def test_audit_events_are_append_only_and_paginated(tmp_path, monkeypatch):
+    import sqlite3
+    import pytest
+
+    monkeypatch.setattr(db.settings, "database_path", str(tmp_path / "audit.sqlite3"))
+    db.record_audit_event("license.issued", "success", 100, license_id="lic-a")
+    db.record_audit_event(
+        "activation.completed", "success", 101,
+        license_id="lic-a", installation_id="install-id-00000001",
+    )
+
+    page = db.list_audit_events(limit=1)
+    assert len(page) == 1
+    assert page[0]["event_type"] == "activation.completed"
+    older = db.list_audit_events(limit=1, before_event_id=page[0]["event_id"])
+    assert len(older) == 1
+    assert older[0]["event_type"] == "license.issued"
+
+    with sqlite3.connect(str(tmp_path / "audit.sqlite3")) as connection:
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE audit_events SET outcome='changed' WHERE event_id=1")
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("DELETE FROM audit_events WHERE event_id=1")
