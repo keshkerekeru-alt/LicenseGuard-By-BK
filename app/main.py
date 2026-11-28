@@ -1,3 +1,4 @@
+import re
 import secrets
 import time
 import uuid
@@ -268,6 +269,72 @@ def revoke(license_id: str, x_admin_api_key: str = Header(default=""), x_admin_t
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Revocation service unavailable") from exc
+
+
+@app.get("/v1/licenses/{license_id}/devices")
+def list_devices(
+    license_id: str,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    authenticate_admin(x_admin_api_key, "license:manage_devices", x_admin_totp)
+    try:
+        license_record = db.get_license_status(license_id)
+        if license_record is None:
+            raise HTTPException(status_code=404, detail="License not found")
+        devices = db.list_license_devices(license_id)
+        return {
+            "license_id": license_id,
+            "devices": [
+                {**device, "status": "deactivated" if device["revoked_at"] is not None else "active"}
+                for device in devices
+            ],
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Device list unavailable") from exc
+
+
+@app.post("/v1/licenses/{license_id}/devices/{installation_id}/deactivate")
+def deactivate_device(
+    license_id: str,
+    installation_id: str,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "license:manage_devices", x_admin_totp)
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{16,128}", installation_id):
+        raise HTTPException(status_code=422, detail="Invalid installation_id")
+    try:
+        success, reason, activation_id = db.deactivate_device(
+            license_id, installation_id, int(time.time())
+        )
+        if reason == "device_not_found":
+            raise HTTPException(status_code=404, detail="Device not found")
+        if reason == "already_deactivated":
+            return {
+                "deactivated": False,
+                "reason": reason,
+                "activation_id": activation_id,
+            }
+        db.record_audit_event(
+            "device.deactivated",
+            "success",
+            int(time.time()),
+            license_id=license_id,
+            installation_id=installation_id,
+            details={"activation_id": activation_id, "admin_id": principal.key_id},
+        )
+        return {
+            "deactivated": success,
+            "reason": reason,
+            "activation_id": activation_id,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Device deactivation unavailable") from exc
 
 
 @app.get("/v1/admin/audit-events", response_model=AuditEventsResponse)
