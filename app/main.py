@@ -308,7 +308,7 @@ def deactivate_device(
         raise HTTPException(status_code=422, detail="Invalid installation_id")
     try:
         success, reason, activation_id = db.deactivate_device(
-            license_id, installation_id, int(time.time())
+            license_id, installation_id, int(time.time()), principal.key_id
         )
         if reason == "device_not_found":
             raise HTTPException(status_code=404, detail="Device not found")
@@ -318,14 +318,6 @@ def deactivate_device(
                 "reason": reason,
                 "activation_id": activation_id,
             }
-        db.record_audit_event(
-            "device.deactivated",
-            "success",
-            int(time.time()),
-            license_id=license_id,
-            installation_id=installation_id,
-            details={"activation_id": activation_id, "admin_id": principal.key_id},
-        )
         return {
             "deactivated": success,
             "reason": reason,
