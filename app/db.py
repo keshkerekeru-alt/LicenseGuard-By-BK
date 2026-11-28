@@ -9,6 +9,7 @@ from .config import settings
 
 _initialized_targets = set()
 _initialize_lock = threading.Lock()
+_kms_initialized_targets = set()
 
 
 class _ConnectionAdapter:
@@ -916,36 +917,41 @@ def get_activation_for_lease(license_id: str, installation_id: str):
 def initialize_kms_schema():
     """Create the private key metadata table; private key bytes are always wrapped."""
     initialize_database()
-    with _connection() as connection:
-        if _backend() == "postgres":
-            connection.execute("CREATE SCHEMA IF NOT EXISTS private")
-            connection.execute("""CREATE TABLE IF NOT EXISTS private.licenseguard_kms_keys (
-                key_id TEXT PRIMARY KEY,
-                key_type TEXT NOT NULL,
-                wrapped_private_key TEXT NOT NULL,
-                public_key TEXT,
-                status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
-                created_at BIGINT NOT NULL,
-                retired_at BIGINT
-            )""")
-            connection.execute("ALTER TABLE private.licenseguard_kms_keys ENABLE ROW LEVEL SECURITY")
-            connection.execute("REVOKE ALL ON private.licenseguard_kms_keys FROM PUBLIC, anon, authenticated")
-            connection.execute("GRANT SELECT, INSERT, UPDATE ON private.licenseguard_kms_keys TO postgres")
-        else:
-            connection.execute("""CREATE TABLE IF NOT EXISTS licenseguard_kms_keys (
-                key_id TEXT PRIMARY KEY,
-                key_type TEXT NOT NULL,
-                wrapped_private_key TEXT NOT NULL,
-                public_key TEXT,
-                status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
-                created_at INTEGER NOT NULL,
-                retired_at INTEGER
-            )""")
-        connection.execute(
-            ("CREATE INDEX IF NOT EXISTS idx_lg_kms_status ON private.licenseguard_kms_keys(status, key_type)"
-             if _backend() == "postgres" else
-             "CREATE INDEX IF NOT EXISTS idx_lg_kms_status ON licenseguard_kms_keys(status, key_type)")
-        )
+    target = _target_key()
+    if target in _kms_initialized_targets:
+        return
+    with _initialize_lock:
+        if target in _kms_initialized_targets:
+            return
+        with _connection() as connection:
+            if _backend() == "postgres":
+                connection.execute("CREATE SCHEMA IF NOT EXISTS private")
+                connection.execute("""CREATE TABLE IF NOT EXISTS private.licenseguard_kms_keys (
+                    key_id TEXT PRIMARY KEY,
+                    key_type TEXT NOT NULL,
+                    wrapped_private_key TEXT NOT NULL,
+                    public_key TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
+                    created_at BIGINT NOT NULL,
+                    retired_at BIGINT
+                )""")
+                connection.execute("ALTER TABLE private.licenseguard_kms_keys ENABLE ROW LEVEL SECURITY")
+                table = "private.licenseguard_kms_keys"
+            else:
+                connection.execute("""CREATE TABLE IF NOT EXISTS licenseguard_kms_keys (
+                    key_id TEXT PRIMARY KEY,
+                    key_type TEXT NOT NULL,
+                    wrapped_private_key TEXT NOT NULL,
+                    public_key TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
+                    created_at INTEGER NOT NULL,
+                    retired_at INTEGER
+                )""")
+                table = "licenseguard_kms_keys"
+            connection.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_lg_kms_status ON {table}(status, key_type)"
+            )
+        _kms_initialized_targets.add(target)
 
 
 def kms_insert_key(key_id: str, key_type: str, wrapped_private_key: str,
