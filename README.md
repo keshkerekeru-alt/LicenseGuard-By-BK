@@ -17,7 +17,7 @@ LicenseGuard helps software developers issue and verify signed licenses, bind ac
 | --- | --- |
 | Signed licenses | Ed25519-signed claims with key IDs and verification key rotation |
 | Device activation | Challenge-response proof using an installation Ed25519 key pair |
-| Device seats | Concurrent seat-limit enforcement and auditable deactivation |
+| Device seats | Concurrent seat-limit enforcement and auditable deactivation |\n| License lifecycle | Search, inspect, suspend, and reactivate licenses with audited state changes |
 | Offline access | Installation-bound offline leases with bounded validity |
 | Administration | Role-scoped API keys and TOTP MFA for privileged operations |
 | Auditability | Append-only audit records and JSONL export procedures |
@@ -95,7 +95,7 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
 - `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
 - `POST /v1/licenses/offline-lease` — issue a 5-minute to 7-day Ed25519-signed offline lease for an activated installation
-- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
+- `GET /v1/licenses` — search and cursor-paginate license records (requires `license:read` role and administrator headers)\n- `GET /v1/licenses/{license_id}` — inspect a license and its current lifecycle status (requires `license:read` role and administrator headers)\n- `POST /v1/licenses/{license_id}/suspend` — temporarily suspend a license (requires `license:suspend` role and administrator headers; optional `reason` query parameter)\n- `POST /v1/licenses/{license_id}/reactivate` — reactivate a suspended license (requires `license:suspend` role and administrator headers)\n- `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
 - `GET /v1/licenses` — search and paginate license records (requires `license:read` role and administrator headers)\n- `GET /v1/licenses/{license_id}` — inspect one license record and lifecycle status (requires `license:read` role and administrator headers)\n- `POST /v1/licenses/{license_id}/suspend` — temporarily suspend a license (requires `license:suspend` role and administrator headers)\n- `POST /v1/licenses/{license_id}/reactivate` — reactivate a suspended license (requires `license:suspend` role and administrator headers)\n- `GET /v1/licenses/{license_id}/devices` — list active and deactivated device bindings without exposing installation public keys (requires `license:manage_devices` role and both administrator headers)
 - `POST /v1/licenses/{license_id}/devices/{installation_id}/deactivate` — deactivate a device and release its seat while retaining a revocation timestamp (requires `license:manage_devices` role and both administrator headers)
 - `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)
