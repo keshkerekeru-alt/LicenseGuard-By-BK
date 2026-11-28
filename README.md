@@ -41,7 +41,8 @@ API docs: http://127.0.0.1:8000/docs
 - `POST /v1/licenses/issue` — issue a signed license (requires `license:issue` role and both `X-Admin-API-Key` and `X-Admin-TOTP` headers)
 - `POST /v1/licenses/verify` — verify signature, claims, database record, and revocation status
 - `POST /v1/licenses/activation-challenge` — issue a short-lived, single-use challenge for an installation
-- `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit\n- `POST /v1/licenses/offline-lease` — issue a 5-minute to 7-day Ed25519-signed offline lease for an activated installation
+- `POST /v1/licenses/activate` — verify installation-key proof, bind the public key, and enforce the device-seat limit
+- `POST /v1/licenses/offline-lease` — issue a 5-minute to 7-day Ed25519-signed offline lease for an activated installation
 - `POST /v1/licenses/{license_id}/revoke` — revoke a license (requires `license:revoke` role and both administrator headers)
 - `GET /v1/admin/audit-events` — read append-only audit events (requires `audit:read` role and both administrator headers; supports `limit` and `before_event_id` pagination)
 
