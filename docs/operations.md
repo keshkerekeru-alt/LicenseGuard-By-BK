@@ -48,3 +48,8 @@ At least periodically:
 5. Record restore duration and the backup's recovery point; investigate missing or stale backups.
 
 Never test restore against the live production database.
+
+
+## External audit delivery
+
+See [external audit delivery](external-audit-delivery.md) for the transactional outbox, HMAC-signed HTTPS SIEM forwarder, retry policy, and dead-letter handling. Schedule `scripts/deliver_audit_events.py` as a separate worker; it is not started inside the API process.
