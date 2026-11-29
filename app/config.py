@@ -24,8 +24,6 @@ class Settings(BaseSettings):
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
     rate_limit_max_clients: int = 10000
-    rate_limit_redis_url: str = ""
-    rate_limit_redis_key_prefix: str = "licenseguard:ratelimit:"
     max_request_body_bytes: int = 1_048_576
     hsts_enabled: bool = False
     metrics_enabled: bool = False
