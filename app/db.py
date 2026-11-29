@@ -437,7 +437,9 @@ def _verify_postgres_schema(connection):
         # Readiness must detect privilege drift, not merely confirm that the
         # minimum grants exist. In particular, DELETE on license/audit tables
         # would bypass the intended append-only and lifecycle controls.
-        for privilege in set(("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")) - set(required_privileges):
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            if privilege in required_privileges:
+                continue
             granted = connection.execute(
                 "SELECT has_table_privilege(current_user, to_regclass(?), ?) AS granted",
                 (table, privilege),
