@@ -23,7 +23,7 @@ There is a second, independent blocker: `initialize_database()` executes `CREATE
 
 The feature branch now has the first code-level separation:
 
-- In `ENVIRONMENT=production`, normal calls to `initialize_database()` verify schema version 5 and required public tables; they do not execute DDL or migration writes.
+- In `ENVIRONMENT=production`, normal calls to `initialize_database()` verify schema version 6 and required public tables; they do not execute DDL or migration writes.
 - In production, normal `initialize_kms_schema()` calls only verify that `private.licenseguard_kms_keys` exists. They do not create schemas/tables or change grants.
 - An explicit owner-run command is available: `ENVIRONMENT=production python -m app.migrate`. It applies the existing idempotent PostgreSQL bootstrap and KMS table setup. Run it as a controlled deployment step with a migration-owner `DATABASE_URL`, never with the restricted runtime login.
 - Local SQLite and non-production PostgreSQL retain the existing automatic initialization behavior for development and tests.
