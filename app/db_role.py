@@ -55,7 +55,7 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
              SELECT 1 FROM pg_class c
              JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE c.relowner = %s
-               AND (n.nspname = %s OR (n.nspname = 'private' AND c.relname = 'licenseguard_kms_keys'))
+               AND (n.nspname = %s OR (n.nspname = 'private' AND c.relname IN ('licenseguard_kms_keys', 'licenseguard_rate_limits')))
            ) OR EXISTS (
              SELECT 1 FROM pg_namespace n
              WHERE n.nspowner = %s AND n.nspname IN (%s, 'private')
@@ -81,6 +81,11 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
     ).fetchone()[0]
     if kms_exists is None:
         raise RuntimeError("kms_schema_not_migrated")
+    rate_limits_exists = connection.execute(
+        "SELECT to_regclass('private.licenseguard_rate_limits')"
+    ).fetchone()[0]
+    if rate_limits_exists is None:
+        raise RuntimeError("rate_limit_schema_not_migrated")
 
     role_id = sql.Identifier(role_name)
     schema_id = sql.Identifier(app_schema)
@@ -257,6 +262,23 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
     connection.execute(
         sql.SQL("CREATE POLICY {} ON private.licenseguard_kms_keys FOR ALL TO {} USING (true) WITH CHECK (true)").format(
             kms_policy, role_id
+        )
+    )
+
+    connection.execute("ALTER TABLE private.licenseguard_rate_limits ENABLE ROW LEVEL SECURITY")
+    connection.execute(
+        sql.SQL("REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM PUBLIC, {}").format(role_id)
+    )
+    connection.execute(
+        sql.SQL("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE private.licenseguard_rate_limits TO {}").format(role_id)
+    )
+    rate_policy = sql.Identifier("licenseguard_runtime_rate_limits_access")
+    connection.execute(
+        sql.SQL("DROP POLICY IF EXISTS {} ON private.licenseguard_rate_limits").format(rate_policy)
+    )
+    connection.execute(
+        sql.SQL("CREATE POLICY {} ON private.licenseguard_rate_limits FOR ALL TO {} USING (true) WITH CHECK (true)").format(
+            rate_policy, role_id
         )
     )
 
