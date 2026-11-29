@@ -285,8 +285,6 @@ def _initialize_postgres(connection):
         "ALTER TABLE private.licenseguard_rate_limits ENABLE ROW LEVEL SECURITY",
         "REVOKE ALL ON SCHEMA private FROM PUBLIC",
         "REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM PUBLIC",
-        "REVOKE ALL ON SCHEMA private FROM anon, authenticated",
-        "REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM anon, authenticated",
         """INSERT INTO schema_migrations(version, applied_at)
            VALUES (6, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
