@@ -207,6 +207,10 @@ def _initialize_sqlite(connection):
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
         (5,),
     )
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
+        (6,),
+    )
 
 
 def _initialize_postgres(connection):
@@ -270,6 +274,22 @@ def _initialize_postgres(connection):
         "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspended_at BIGINT",
         "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspension_reason TEXT",
         "CREATE INDEX IF NOT EXISTS idx_activations_license_status ON activations(license_id, revoked_at)",
+        "CREATE SCHEMA IF NOT EXISTS private",
+        """CREATE TABLE IF NOT EXISTS private.licenseguard_rate_limits (
+            bucket_key TEXT PRIMARY KEY,
+            window_started_at TIMESTAMPTZ NOT NULL,
+            request_count INTEGER NOT NULL CHECK (request_count > 0),
+            expires_at TIMESTAMPTZ NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS licenseguard_rate_limits_expiry_idx ON private.licenseguard_rate_limits(expires_at)",
+        "ALTER TABLE private.licenseguard_rate_limits ENABLE ROW LEVEL SECURITY",
+        "REVOKE ALL ON SCHEMA private FROM PUBLIC",
+        "REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM PUBLIC",
+        "REVOKE ALL ON SCHEMA private FROM anon, authenticated",
+        "REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM anon, authenticated",
+        """INSERT INTO schema_migrations(version, applied_at)
+           VALUES (6, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT(version) DO NOTHING""",
         """INSERT INTO schema_migrations(version, applied_at)
            VALUES (5, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
@@ -353,7 +373,7 @@ def _verify_postgres_schema(connection):
         "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
     ).fetchone()
     version = int(row["version"] if isinstance(row, dict) else row[0])
-    if version < 5:
+    if version < 6:
         raise RuntimeError("database_schema_not_migrated")
 
     role = connection.execute(
