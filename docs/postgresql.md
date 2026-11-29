@@ -53,7 +53,7 @@ See [PostgreSQL runtime-role details](postgres-runtime-role.md) for the complete
 
 Set the Vercel Production `DATABASE_URL` to the dedicated runtime-role connection string only after the migration, role provisioning, staging validation, and approved release review are complete. Keep the migration-owner connection separate and never configure it as the web application's runtime secret.
 
-Use TLS for database connections (for example, `sslmode=require` or stricter where supported). Restrict network access to the application and database services, use connection pooling sized for the database limits, and monitor connection failures, lock waits, storage growth, and backup health.
+Use TLS for database connections (for example, `sslmode=require` or stricter where supported). Restrict network access to the application and database services, use connection pooling sized for the database limits, and monitor connection failures, lock waits, storage growth, and backup health. When using Supabase's shared transaction pooler on port `6543`, configure Psycopg with `prepare_threshold=None` because protocol-level prepared statements are not supported in transaction mode.
 
 ## Audit log
 
