@@ -14,7 +14,7 @@ There is a second, independent blocker: `initialize_database()` executes `CREATE
 
 1. Keep all PostgreSQL DDL, trigger/function creation, schema changes, and migration-version writes in the explicit owner-run deployment migration/bootstrap command; the first separation is implemented, but the bootstrap still needs a fully versioned migration framework.
 2. Keep the web process startup path read-only with respect to schema: verify connectivity and required schema/version, then fail startup/readiness if the schema is missing or outdated. It must not attempt to repair schema automatically.
-3. Move KMS schema creation and grants into the same owner-run migration. Runtime KMS operations should only read, insert, and update key rows.
+3. Move KMS schema creation and grants into the same owner-run migration. Runtime KMS operations should only read, insert, and update key rows. Runtime rate limiting uses the existing `private.licenseguard_rate_limits` table with atomic fixed-window upserts and bounded expiry cleanup.
 4. Ensure migration execution is not reachable through public API routes and is not run automatically by every Vercel instance.
 5. Apply and verify hardened audit trigger definitions as a migration. Both functions must have a fixed empty search path and schema-qualified object references.
 6. Add a PostgreSQL integration test that connects using the proposed runtime role, executes every application database operation, and proves DDL, role management, cross-schema access, and unauthorized table mutations are denied.
@@ -71,6 +71,7 @@ The production database startup check now refuses to proceed unless:
 - `schema_migrations` is read-only for the runtime role; `audit_events` is SELECT/INSERT only; other operational tables receive only the SELECT/INSERT/UPDATE operations used by the API.
 - The three audit triggers exist and are enabled, and both trigger functions use an empty fixed `search_path` and are not SECURITY DEFINER functions.
 - If self-hosted KMS is used, its private key table has RLS enabled, is not owned by the runtime role, and has the required runtime policy and grants.
+- `private.licenseguard_rate_limits` has RLS enabled, is not owned by the runtime role, and grants only SELECT/INSERT/UPDATE/DELETE to the runtime role through its role-targeted policy.
 
 A production connection using the Supabase `postgres` owner role will intentionally fail these checks. Apply the owner-run migrations and provision a dedicated runtime role before switching the application connection string.
 
@@ -100,6 +101,7 @@ The following is a starting privilege matrix derived from the current database a
 | `audit_events` | Yes | Yes | No | No | Read and append-only audit events |
 | `audit_outbox` | Yes | Yes | Yes | No | Trigger enqueue and delivery/retry state |
 | `private.licenseguard_kms_keys` | Yes | Yes | Yes | No | List, create, retrieve wrapped keys, and change status |
+| `private.licenseguard_rate_limits` | Yes | Yes | Yes | Yes | Atomic shared fixed-window counters and bounded cleanup of expired client buckets |
 | `schema_migrations` | Yes | No | No | No | Runtime reads the applied schema version; only the migration identity writes it |
 
 The runtime role needs read-only access to `schema_migrations` (including a SELECT RLS policy) because production startup verifies the applied version. The audit identity sequence (currently generated for `audit_events.event_id`) needs only the minimum sequence privilege required for inserts, normally `USAGE`; confirm the exact sequence name from the target database before granting it. Do not grant broad `ALL ON ALL TABLES` or `ALL ON ALL SEQUENCES`.
@@ -109,6 +111,7 @@ The runtime role needs read-only access to `schema_migrations` (including a SELE
 RLS must remain enabled on every exposed `public` table. Once the dedicated backend role exists, policies can target that role explicitly. The policy model is intentionally backend-wide because API authorization is enforced in the application layer:
 
 - For `licenses`, `activations`, `activation_challenges`, `admin_totp_uses`, `admin_credentials`, `audit_outbox`, and `private.licenseguard_kms_keys`, permit the runtime role's required operations with `USING (true)` and `WITH CHECK (true)` as applicable.
+- For `private.licenseguard_rate_limits`, permit SELECT/INSERT/UPDATE/DELETE only to the runtime role. DELETE is restricted to expired rate-limit rows by the application query; it is not granted on business or audit tables.
 - For `audit_events`, permit only SELECT and INSERT for the runtime role. Keep the existing append-only UPDATE/DELETE triggers as defense in depth.
 - Do not create policies for `anon` or `authenticated`. Revoke their table and schema privileges as well as relying on RLS.
 - On `schema_migrations`, add only a `FOR SELECT` policy for the runtime role; keep INSERT, UPDATE, and DELETE unavailable to it.
@@ -128,6 +131,12 @@ These policies do not replace API-level role checks, admin MFA, or application i
 - [ ] RLS and privilege checks are tested from actual role sessions, not mocked connections.
 - [ ] Supabase security advisors are re-run and all applicable findings are reviewed.
 - [ ] A rollback plan exists before changing the production connection string.
+
+## PostgreSQL rate-limit backend
+
+The API no longer depends on Redis. In production, `app.rate_limit` hashes client IPs and calls an atomic PostgreSQL upsert against `private.licenseguard_rate_limits`; the database clock defines the fixed window. A bounded cleanup CTE removes up to 50 expired buckets per request. SQLite development continues to use a bounded process-local limiter. PostgreSQL errors fail closed with HTTP 503; exceeded limits return HTTP 429 with `Retry-After`.
+
+The runtime-role provisioner enables RLS and creates `licenseguard_runtime_rate_limits_access` for the dedicated role. The table must remain in the non-exposed `private` schema and must not be granted to `anon`, `authenticated`, or `PUBLIC`.
 
 ## Production-specific findings at last review
 
