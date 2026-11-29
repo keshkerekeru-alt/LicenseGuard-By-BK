@@ -1,6 +1,6 @@
 import asyncio
 
-from app.rate_limit import InMemoryRateLimitMiddleware
+from app.rate_limit import RateLimitMiddleware
 
 
 def _request(middleware, path="/v1/licenses/verify", ip="192.0.2.10"):
@@ -35,7 +35,7 @@ def _request(middleware, path="/v1/licenses/verify", ip="192.0.2.10"):
 
 
 def test_rate_limit_blocks_after_configured_request_count():
-    middleware = InMemoryRateLimitMiddleware(
+    middleware = RateLimitMiddleware(
         app=None, requests=2, window_seconds=30, clock=lambda: 100.0
     )
     assert _request(middleware)[0]["status"] == 204
@@ -47,7 +47,7 @@ def test_rate_limit_blocks_after_configured_request_count():
 
 def test_rate_limit_is_per_client_and_resets_after_window():
     now = [50.0]
-    middleware = InMemoryRateLimitMiddleware(
+    middleware = RateLimitMiddleware(
         app=None, requests=1, window_seconds=10, clock=lambda: now[0]
     )
     assert _request(middleware, ip="192.0.2.1")[0]["status"] == 204
@@ -58,7 +58,7 @@ def test_rate_limit_is_per_client_and_resets_after_window():
 
 
 def test_non_api_paths_are_not_rate_limited():
-    middleware = InMemoryRateLimitMiddleware(
+    middleware = RateLimitMiddleware(
         app=None, requests=1, window_seconds=10, clock=lambda: 1.0
     )
     assert _request(middleware, path="/health")[0]["status"] == 204
@@ -66,7 +66,7 @@ def test_non_api_paths_are_not_rate_limited():
 
 
 def test_production_rate_limit_fails_closed_without_postgres(monkeypatch):
-    middleware = InMemoryRateLimitMiddleware(
+    middleware = RateLimitMiddleware(
         app=None, requests=10, window_seconds=30, database_enabled=False,
         fail_closed=True,
     )
@@ -83,7 +83,7 @@ def test_postgres_rate_limit_uses_shared_database(monkeypatch):
         return False, 17
 
     monkeypatch.setattr("app.rate_limit.db.consume_rate_limit", consume)
-    middleware = InMemoryRateLimitMiddleware(
+    middleware = RateLimitMiddleware(
         app=None, requests=5, window_seconds=30, database_enabled=True,
         fail_closed=True,
     )
@@ -99,7 +99,7 @@ def test_postgres_rate_limit_failure_fails_closed(monkeypatch):
         raise ConnectionError("database unavailable")
 
     monkeypatch.setattr("app.rate_limit.db.consume_rate_limit", unavailable)
-    middleware = InMemoryRateLimitMiddleware(
+    middleware = RateLimitMiddleware(
         app=None, requests=5, window_seconds=30, database_enabled=True,
         fail_closed=True,
     )
