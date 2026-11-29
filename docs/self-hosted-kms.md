@@ -8,7 +8,7 @@ LicenseGuard includes an initial database-backed key manager. It provides AES-25
 - Generate a candidate value with `python -c "from app.kms import generate_master_key; print(generate_master_key())"` in a trusted environment. Do not commit it, put it in source control, or send it in chat.
 - The master key is not stored in PostgreSQL. Loss of the master key makes wrapped keys unrecoverable; maintain a protected offline backup and a documented recovery procedure.
 - The database stores only wrapped key material. AES-GCM uses a fresh 96-bit nonce and authenticated key identity/type metadata.
-- PostgreSQL stores metadata in the `private.licenseguard_kms_keys` schema with RLS enabled. The application database role must be allowed to create/use that schema and table.
+- PostgreSQL stores metadata in the `private.licenseguard_kms_keys` table with RLS enabled. A migration-owner identity creates the schema and table. The application runtime role must not have schema/table ownership or DDL privileges; after provisioning, it receives only `USAGE` on the `private` schema and the required `SELECT`, `INSERT`, and `UPDATE` table privileges with a role-scoped RLS policy.
 - Application processes unwrap signing keys in memory to perform Ed25519 signing. This is a self-hosted software KMS, not a hardware security module; host compromise or access to both the master key and database can expose key material.
 
 ## Configuration
