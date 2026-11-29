@@ -65,30 +65,42 @@ def test_non_api_paths_are_not_rate_limited():
     assert _request(middleware, path="/health")[0]["status"] == 204
 
 
-
-def test_production_rate_limit_fails_closed_when_redis_is_unavailable(monkeypatch):
-    async def unavailable(_client_ip):
-        raise ConnectionError("redis unavailable")
-
+def test_production_rate_limit_fails_closed_without_postgres(monkeypatch):
     middleware = InMemoryRateLimitMiddleware(
-        app=None,
-        requests=10,
-        window_seconds=30,
-        redis_url="redis://localhost:6379/0",
+        app=None, requests=10, window_seconds=30, database_enabled=False,
         fail_closed=True,
     )
-    monkeypatch.setattr(middleware, "_check_redis", unavailable)
     messages = _request(middleware)
     assert messages[0]["status"] == 503
     assert b"Rate limit service unavailable" in messages[1]["body"]
 
 
-def test_fail_closed_mode_rejects_missing_redis_configuration():
+def test_postgres_rate_limit_uses_shared_database(monkeypatch):
+    calls = []
+
+    def consume(bucket_key, requests, window_seconds):
+        calls.append((bucket_key, requests, window_seconds))
+        return False, 17
+
+    monkeypatch.setattr("app.rate_limit.db.consume_rate_limit", consume)
     middleware = InMemoryRateLimitMiddleware(
-        app=None,
-        requests=10,
-        window_seconds=30,
-        redis_url="",
+        app=None, requests=5, window_seconds=30, database_enabled=True,
+        fail_closed=True,
+    )
+    messages = _request(middleware)
+    assert messages[0]["status"] == 429
+    assert (b"retry-after", b"17") in messages[0]["headers"]
+    assert calls and len(calls[0][0]) == 64
+    assert calls[0][1:] == (5, 30)
+
+
+def test_postgres_rate_limit_failure_fails_closed(monkeypatch):
+    def unavailable(*_args):
+        raise ConnectionError("database unavailable")
+
+    monkeypatch.setattr("app.rate_limit.db.consume_rate_limit", unavailable)
+    middleware = InMemoryRateLimitMiddleware(
+        app=None, requests=5, window_seconds=30, database_enabled=True,
         fail_closed=True,
     )
     messages = _request(middleware)
