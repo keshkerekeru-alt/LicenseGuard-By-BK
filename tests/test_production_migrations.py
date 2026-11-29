@@ -20,6 +20,8 @@ class _ReadOnlySchemaConnection:
         self.migration_version = migration_version
         self.kms_exists = kms_exists
         self.policy_exists = True
+        self.excess_table_privileges = set()
+        self.excess_kms_privileges = set()
         self.trigger_count = 3
         self.function_count = 2
         self.search_path_schemas = ["public"]
@@ -50,7 +52,23 @@ class _ReadOnlySchemaConnection:
                 "relrowsecurity": True, "owned_by_runtime": False,
             })
         if "has_table_privilege" in query:
-            return _Result({"granted": True})
+            if "private.licenseguard_kms_keys" in query:
+                privilege = params[0]
+                granted = privilege in {"SELECT", "INSERT", "UPDATE"} or privilege in self.excess_kms_privileges
+            else:
+                table, privilege = params
+                allowed = {
+                    "schema_migrations": {"SELECT"},
+                    "audit_events": {"SELECT", "INSERT"},
+                    "licenses": {"SELECT", "INSERT", "UPDATE"},
+                    "activations": {"SELECT", "INSERT", "UPDATE"},
+                    "activation_challenges": {"SELECT", "INSERT", "UPDATE"},
+                    "admin_totp_uses": {"SELECT", "INSERT", "UPDATE"},
+                    "admin_credentials": {"SELECT", "INSERT", "UPDATE"},
+                    "audit_outbox": {"SELECT", "INSERT", "UPDATE"},
+                }
+                granted = privilege in allowed[table] or (table, privilege) in self.excess_table_privileges
+            return _Result({"granted": granted})
         if "pg_policies" in query:
             return _Result({"policy_exists": self.policy_exists})
         if "current_schema()" in query:
@@ -165,3 +183,18 @@ def test_production_database_rejects_untrusted_search_path(production_postgres):
 
     with pytest.raises(RuntimeError, match="database_runtime_search_path_unsafe"):
         db.initialize_database()
+
+
+
+def test_production_database_rejects_excessive_delete_privilege(production_postgres):
+    production_postgres.excess_table_privileges.add(("licenses", "DELETE"))
+
+    with pytest.raises(RuntimeError, match="database_runtime_table_privileges_excessive"):
+        db.initialize_database()
+
+
+def test_production_kms_rejects_excessive_delete_privilege(production_postgres):
+    production_postgres.excess_kms_privileges.add("DELETE")
+
+    with pytest.raises(RuntimeError, match="kms_runtime_privileges_excessive"):
+        db.initialize_kms_schema()
