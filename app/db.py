@@ -528,6 +528,48 @@ def _verify_postgres_schema(connection):
     if int(function_count) != 2:
         raise RuntimeError("database_audit_functions_unsafe")
 
+    rate_table = connection.execute(
+        """SELECT c.relrowsecurity,
+                  c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                    AS owned_by_runtime
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'private' AND c.relname = 'licenseguard_rate_limits'"""
+    ).fetchone()
+    if rate_table is None:
+        raise RuntimeError("database_rate_limit_schema_missing")
+    rate_rls = rate_table["relrowsecurity"] if isinstance(rate_table, dict) else rate_table[0]
+    rate_owned = rate_table["owned_by_runtime"] if isinstance(rate_table, dict) else rate_table[1]
+    if not rate_rls or rate_owned:
+        raise RuntimeError("database_rate_limit_rls_or_ownership_invalid")
+    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+        granted = connection.execute(
+            "SELECT has_table_privilege(current_user, 'private.licenseguard_rate_limits', ?) AS granted",
+            (privilege,),
+        ).fetchone()
+        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+        if not value:
+            raise RuntimeError("database_rate_limit_privileges_incomplete")
+    for privilege in ("TRUNCATE", "REFERENCES", "TRIGGER"):
+        granted = connection.execute(
+            "SELECT has_table_privilege(current_user, 'private.licenseguard_rate_limits', ?) AS granted",
+            (privilege,),
+        ).fetchone()
+        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+        if value:
+            raise RuntimeError("database_rate_limit_privileges_excessive")
+    rate_policy = connection.execute(
+        """SELECT EXISTS (
+             SELECT 1 FROM pg_policies
+             WHERE schemaname = 'private'
+               AND tablename = 'licenseguard_rate_limits'
+               AND current_user::name = ANY(roles)
+               AND cmd = 'ALL'
+           ) AS policy_exists"""
+    ).fetchone()
+    if not (rate_policy["policy_exists"] if isinstance(rate_policy, dict) else rate_policy[0]):
+        raise RuntimeError("database_rate_limit_rls_policy_missing")
+
 
 def initialize_database(force_migrate: bool = False):
     """Prepare local/dev schemas; production runtime only verifies owner-run migrations."""
@@ -569,6 +611,58 @@ def _lock_license_row(connection, license_id: str):
             "SELECT license_id FROM licenses WHERE license_id = ? FOR UPDATE",
             (license_id,),
         ).fetchone()
+
+
+def consume_rate_limit(bucket_key: str, requests: int, window_seconds: int):
+    """Atomically consume one shared fixed-window token in Supabase PostgreSQL."""
+    if _backend() != "postgres":
+        raise RuntimeError("postgres_rate_limit_requires_postgresql")
+    if not bucket_key or len(bucket_key) > 128 or requests < 1 or window_seconds < 1:
+        raise ValueError("invalid_rate_limit_parameters")
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            """WITH stale AS (
+                   SELECT bucket_key
+                   FROM private.licenseguard_rate_limits
+                   WHERE expires_at <= NOW()
+                   ORDER BY expires_at
+                   LIMIT 50
+                   FOR UPDATE SKIP LOCKED
+               ),
+               removed AS (
+                   DELETE FROM private.licenseguard_rate_limits AS limits
+                   USING stale
+                   WHERE limits.bucket_key = stale.bucket_key
+                   RETURNING 1
+               )
+               INSERT INTO private.licenseguard_rate_limits
+                   (bucket_key, window_started_at, request_count, expires_at)
+               VALUES (?, NOW(), 1, NOW() + (? * INTERVAL '1 second'))
+               ON CONFLICT (bucket_key) DO UPDATE
+               SET window_started_at = CASE
+                       WHEN private.licenseguard_rate_limits.expires_at <= NOW()
+                       THEN NOW()
+                       ELSE private.licenseguard_rate_limits.window_started_at
+                   END,
+                   request_count = CASE
+                       WHEN private.licenseguard_rate_limits.expires_at <= NOW()
+                       THEN 1
+                       ELSE private.licenseguard_rate_limits.request_count + 1
+                   END,
+                   expires_at = CASE
+                       WHEN private.licenseguard_rate_limits.expires_at <= NOW()
+                       THEN NOW() + (? * INTERVAL '1 second')
+                       ELSE private.licenseguard_rate_limits.expires_at
+                   END
+               RETURNING request_count,
+                   GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires_at - NOW()))))::INTEGER
+                   AS retry_after""",
+            (bucket_key, window_seconds, window_seconds),
+        ).fetchone()
+        count = int(row["request_count"] if isinstance(row, dict) else row[0])
+        retry_after = int(row["retry_after"] if isinstance(row, dict) else row[1])
+        return count <= requests, 0 if count <= requests else retry_after
 
 
 def store_license(license_id: str, product_id: str, subject: str,
