@@ -7,7 +7,7 @@ import time
 from . import db
 
 
-class InMemoryRateLimitMiddleware:
+class RateLimitMiddleware:
     """Atomic shared PostgreSQL fixed-window limiter with a local dev fallback.
 
     Client identifiers are SHA-256 hashed before storage. Production fails
