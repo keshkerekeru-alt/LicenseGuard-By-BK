@@ -70,6 +70,9 @@ def _connect():
             autocommit=True,
             row_factory=dict_row,
             connect_timeout=10,
+            # Supabase's shared transaction pooler (port 6543) does not
+            # support protocol-level prepared statements.
+            prepare_threshold=None,
         )
         return _ConnectionAdapter(raw, "postgres")
 
