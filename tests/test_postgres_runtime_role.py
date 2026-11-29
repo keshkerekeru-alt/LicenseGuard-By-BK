@@ -80,6 +80,16 @@ def restricted_runtime(monkeypatch):
                 )
             )
             admin.execute(
+                sql.SQL("DROP POLICY IF EXISTS {} ON private.licenseguard_rate_limits").format(
+                    sql.Identifier("licenseguard_runtime_rate_limits_access")
+                )
+            )
+            admin.execute(
+                sql.SQL("REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM {}").format(
+                    sql.Identifier(role)
+                )
+            )
+            admin.execute(
                 sql.SQL("REVOKE ALL ON SCHEMA private FROM {}").format(sql.Identifier(role))
             )
             admin.execute(
