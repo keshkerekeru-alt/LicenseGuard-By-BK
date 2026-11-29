@@ -70,4 +70,4 @@ The database installs triggers that reject ordinary UPDATE and DELETE operations
 - [ ] `/ready`, license issuance/verification, device activation, TOTP replay protection, audit delivery, and KMS operations have been verified.
 - [ ] A rollback plan and maintenance window are approved before changing production traffic.
 
-Do not claim production readiness until these operational steps and the remaining Redis, signing-key custody, and administrator MFA requirements are complete.
+Do not claim production readiness until these operational steps and the remaining signing-key custody and administrator MFA requirements are complete.
