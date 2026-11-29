@@ -15,7 +15,7 @@ class _Result:
 
 
 class _ReadOnlySchemaConnection:
-    def __init__(self, *, migration_version=5, kms_exists=True):
+    def __init__(self, *, migration_version=6, kms_exists=True):
         self.statements = []
         self.migration_version = migration_version
         self.kms_exists = kms_exists
@@ -46,6 +46,8 @@ class _ReadOnlySchemaConnection:
             if not self.kms_exists:
                 return _Result(None)
             return _Result({"relrowsecurity": True, "owned_by_runtime": False})
+        if "n.nspname = 'private'" in query and "licenseguard_rate_limits" in query:
+            return _Result({"relrowsecurity": True, "owned_by_runtime": False})
         if "relrowsecurity" in query and "to_regclass(?)" in query:
             return _Result({
                 "nspname": "public", "relname": params[0],
@@ -55,6 +57,9 @@ class _ReadOnlySchemaConnection:
             if "private.licenseguard_kms_keys" in query:
                 privilege = params[0]
                 granted = privilege in {"SELECT", "INSERT", "UPDATE"} or privilege in self.excess_kms_privileges
+            elif "private.licenseguard_rate_limits" in query:
+                privilege = params[0]
+                granted = privilege in {"SELECT", "INSERT", "UPDATE", "DELETE"}
             else:
                 table, privilege = params
                 allowed = {
