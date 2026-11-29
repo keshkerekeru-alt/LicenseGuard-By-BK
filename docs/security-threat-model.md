@@ -27,13 +27,13 @@ This document records the intended security boundaries and residual risks of Lic
 | Threat | Existing control | Residual risk |
 |---|---|---|
 | Forged or modified license | Ed25519 signatures; clients verify with public keys | A compromised client can bypass its own checks |
-| Signing-key disclosure | Server-side key handling; optional AWS KMS | Local PEM deployments depend on host and secret-manager security |
+| Signing-key disclosure | Server-side key handling; optional AWS KMS or database-backed self-hosted software KMS with AES-256-GCM envelope protection | Local PEM and self-hosted KMS depend on host, database, master-key custody, backup, and recovery security; the self-hosted KMS is not an HSM and does not provide hardware isolation |
 | Stolen administrator API key | Scoped roles, TOTP MFA, one-use TOTP counters | Theft of both API key and TOTP seed enables privileged access |
 | TOTP replay | Database-backed monotonic counter per administrator ID | Clock drift can cause valid codes to be rejected |
 | Excess device activations | Transactional seat allocation and row locking | Database compromise can alter authoritative state |
 | Unauthorized device-key replacement | Challenge-response proof and bound public key | Malware controlling the installation can use its private key |
 | Offline license abuse after suspension | Bounded offline lease expiry | Disconnected clients cannot receive immediate revocation or suspension |
-| Request flooding | Per-IP rate limiting and bounded request bodies | Distributed attacks and per-process fallback limits remain possible |
+| Request flooding | Shared Redis fixed-window rate limiting and bounded request bodies; production fails closed with HTTP 503 when Redis is missing or unavailable | Distributed attacks, proxy/client-IP attribution, and Redis availability remain operational risks; process-local fallback is development-only |
 | Audit tampering | Append-only triggers and export procedures | Database/filesystem owners can bypass application-level controls |
 | Secret leakage in logs | Sensitive values excluded from audit events and SDK exception messages | Operators must also configure reverse-proxy and infrastructure logs safely |
 
