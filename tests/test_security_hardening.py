@@ -102,7 +102,6 @@ def test_production_configuration_fails_closed(monkeypatch):
 def test_development_configuration_does_not_require_production_services(monkeypatch):
     monkeypatch.setattr(settings, "environment", "development")
     monkeypatch.setattr(settings, "database_url", "")
-    monkeypatch.setattr(settings, "rate_limit_redis_url", "")
     monkeypatch.setattr(settings, "aws_kms_key_id", "")
     monkeypatch.setattr(settings, "license_verify_keys_json", "")
     monkeypatch.setattr(settings, "admin_api_keys_json", "")
