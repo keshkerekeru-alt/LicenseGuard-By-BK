@@ -60,3 +60,31 @@ def test_postgres_totp_replay_and_append_only_audit(postgres_database):
     with db._connection() as connection:
         with pytest.raises(psycopg.errors.RaiseException):
             connection.execute("UPDATE audit_events SET outcome = 'tampered'")
+
+
+
+def test_postgres_kms_vault_persists_wrapped_keys(postgres_database):
+    import base64
+
+    from app.kms import LicenseGuardKMS
+
+    manager = LicenseGuardKMS(base64.b64encode(b"p" * 32).decode("ascii"))
+    key_id = manager.create_symmetric_key()
+    try:
+        record = db.kms_get_key(key_id)
+        assert record is not None
+        assert record["key_type"] == "AES-256-GCM"
+        assert record["status"] == "active"
+        with db._connection() as connection:
+            rls = connection.execute(
+                """SELECT relrowsecurity FROM pg_class
+                   WHERE oid = 'private.licenseguard_kms_keys'::regclass"""
+            ).fetchone()
+        assert rls["relrowsecurity"] is True
+        assert manager.decrypt(key_id, manager.encrypt(key_id, b"postgres kms test")) == b"postgres kms test"
+    finally:
+        with db._connection() as connection:
+            connection.execute(
+                "DELETE FROM private.licenseguard_kms_keys WHERE key_id = ?",
+                (key_id,),
+            )

@@ -6,7 +6,6 @@ import uuid
 
 from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel
-from redis.asyncio import Redis
 
 from . import db
 from .config import settings
@@ -25,12 +24,16 @@ from .schemas import (
     OfflineLeaseResponse,
 )
 from .service import issue_license, verify_license, issue_offline_lease
-from .rate_limit import InMemoryRateLimitMiddleware
+from .rate_limit import RateLimitMiddleware
 from .admin_auth import authenticate_admin, _configured_keys, ALLOWED_ADMIN_ROLES, ADMIN_KEY_ID_PATTERN
 from .service import _signer, _verification_keys
 from .metrics import MetricsMiddleware, metrics_authorized, registry
 
 app = FastAPI(title=settings.app_name, version="1.1.0", description="Ed25519-backed software license service")
+
+class KmsKeyStatusRequest(BaseModel):
+    status: str
+
 
 class AdminCredentialCreateRequest(BaseModel):
     key_id: str
@@ -50,12 +53,12 @@ def _validate_admin_roles(roles):
     return roles
 
 app.add_middleware(
-    InMemoryRateLimitMiddleware,
+    RateLimitMiddleware,
     requests=settings.rate_limit_requests,
     window_seconds=settings.rate_limit_window_seconds,
     max_clients=settings.rate_limit_max_clients,
-    redis_url=settings.rate_limit_redis_url,
-    redis_key_prefix=settings.rate_limit_redis_key_prefix,
+    database_enabled=bool(settings.database_url.strip()),
+    fail_closed=settings.environment.strip().lower() in {"production", "prod"},
 )
 app.add_middleware(MetricsMiddleware)
 
@@ -132,10 +135,45 @@ def validate_production_configuration() -> None:
     problems = []
     if not settings.database_url.strip().startswith(("postgres://", "postgresql://")):
         problems.append("DATABASE_URL must use PostgreSQL in production")
-    if not settings.rate_limit_redis_url.strip():
-        problems.append("RATE_LIMIT_REDIS_URL is required in production")
-    if not settings.aws_kms_key_id.strip():
-        problems.append("AWS_KMS_KEY_ID is required in production")
+    # Exactly one signing backend must be configured. Without this check,
+    # overlapping settings silently select a backend by implementation order.
+    self_hosted_configured = bool(
+        settings.license_signing_kms_key_id.strip()
+        or settings.licenseguard_kms_master_key.strip()
+    )
+    aws_configured = bool(
+        settings.aws_kms_key_id.strip() or settings.aws_region.strip()
+    )
+    local_configured = bool(settings.license_signing_private_key.strip())
+    configured_backends = sum((self_hosted_configured, aws_configured, local_configured))
+    if configured_backends == 0:
+        problems.append(
+            "Configure exactly one signing backend: self-hosted KMS, AWS KMS, or LICENSE_SIGNING_PRIVATE_KEY"
+        )
+    elif configured_backends > 1:
+        problems.append(
+            "Configure only one signing backend: self-hosted KMS, AWS KMS, or LICENSE_SIGNING_PRIVATE_KEY"
+        )
+    if self_hosted_configured:
+        if not settings.license_signing_kms_key_id.strip() or not settings.licenseguard_kms_master_key.strip():
+            problems.append(
+                "LICENSE_SIGNING_KMS_KEY_ID and LICENSEGUARD_KMS_MASTER_KEY must be configured together"
+            )
+        else:
+            try:
+                import base64
+                master = base64.b64decode(
+                    settings.licenseguard_kms_master_key.strip(), validate=True
+                )
+                if len(master) != 32:
+                    raise ValueError("wrong key length")
+            except Exception:
+                problems.append(
+                    "LICENSEGUARD_KMS_MASTER_KEY must be base64 for exactly 32 random bytes when LICENSE_SIGNING_KMS_KEY_ID is set"
+                )
+    if aws_configured:
+        if not settings.aws_kms_key_id.strip() or not settings.aws_region.strip():
+            problems.append("AWS_KMS_KEY_ID and AWS_REGION must be configured together")
     if not settings.license_verify_keys_json.strip():
         problems.append("LICENSE_VERIFY_KEYS_JSON is required in production")
     if not settings.license_signing_kid.strip():
@@ -219,16 +257,6 @@ async def readiness():
             _signer()
         except Exception as exc:
             raise HTTPException(status_code=503, detail="signing_service_unavailable") from exc
-    if settings.rate_limit_redis_url.strip():
-        redis_client = Redis.from_url(settings.rate_limit_redis_url, decode_responses=False)
-        try:
-            await redis_client.ping()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail="redis_unavailable") from exc
-        finally:
-            await redis_client.aclose()
-    elif settings.environment.strip().lower() in {"production", "prod"}:
-        raise HTTPException(status_code=503, detail="redis_not_configured")
     return {"status": "ready"}
 
 
@@ -465,6 +493,120 @@ def deactivate_device(
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Device deactivation unavailable") from exc
 
+
+
+
+def _kms_manager():
+    from .kms import LicenseGuardKMS, KmsError
+    if not settings.licenseguard_kms_master_key.strip():
+        raise HTTPException(status_code=503, detail="self_hosted_kms_not_configured")
+    try:
+        return LicenseGuardKMS(settings.licenseguard_kms_master_key)
+    except KmsError as exc:
+        raise HTTPException(status_code=503, detail="kms_unavailable") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_storage_unavailable") from exc
+
+
+@app.get("/v1/admin/kms/keys")
+def list_kms_keys(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    try:
+        return {"keys": _kms_manager().list_keys()}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_key_list_unavailable") from exc
+
+
+@app.post("/v1/admin/kms/signing-keys")
+def create_kms_signing_key(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    try:
+        manager = _kms_manager()
+        key_id, public_key_pem = manager.create_signing_key()
+        db.record_audit_event(
+            "kms.signing_key.created", "success", int(time.time()),
+            details={"key_id": key_id, "admin_id": principal.key_id},
+        )
+        return {
+            "key_id": key_id,
+            "public_key_pem": public_key_pem,
+            "status": "active",
+            "next_step": "Add this public key to LICENSE_VERIFY_KEYS_JSON and set LICENSE_SIGNING_KMS_KEY_ID before activating it.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_signing_key_creation_unavailable") from exc
+
+
+@app.post("/v1/admin/kms/encryption-keys")
+def create_kms_encryption_key(
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    try:
+        manager = _kms_manager()
+        key_id = manager.create_symmetric_key()
+        db.record_audit_event(
+            "kms.encryption_key.created", "success", int(time.time()),
+            details={"key_id": key_id, "admin_id": principal.key_id},
+        )
+        return {"key_id": key_id, "key_type": "AES-256-GCM", "status": "active"}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_encryption_key_creation_unavailable") from exc
+
+
+@app.patch("/v1/admin/kms/keys/{key_id}")
+def change_kms_key_status(
+    key_id: str,
+    request: KmsKeyStatusRequest,
+    x_admin_api_key: str = Header(default=""),
+    x_admin_totp: str = Header(default=""),
+):
+    principal = authenticate_admin(x_admin_api_key, "admin:manage", x_admin_totp)
+    if request.status not in {"active", "verify_only", "disabled"}:
+        raise HTTPException(status_code=422, detail="Invalid KMS key status")
+    if (
+        key_id == settings.license_signing_kms_key_id.strip()
+        and request.status != "active"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Switch LICENSE_SIGNING_KMS_KEY_ID to another verified key before retiring the active signer",
+        )
+    try:
+        manager = _kms_manager()
+        try:
+            updated = manager.set_key_status(key_id, request.status)
+        except Exception as exc:
+            from .kms import KmsError
+            if isinstance(exc, KmsError):
+                raise HTTPException(status_code=409, detail="kms_key_transition_not_permitted") from exc
+            raise
+        if not updated:
+            if db.kms_get_key(key_id) is None:
+                raise HTTPException(status_code=404, detail="KMS key not found")
+            raise HTTPException(status_code=409, detail="KMS key changed concurrently; reload and retry")
+        db.record_audit_event(
+            "kms.key.status_changed", "success", int(time.time()),
+            details={"key_id": key_id, "status": request.status, "admin_id": principal.key_id},
+        )
+        return {"key_id": key_id, "status": request.status}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="kms_key_status_update_unavailable") from exc
 
 
 @app.post("/v1/admin/credentials")

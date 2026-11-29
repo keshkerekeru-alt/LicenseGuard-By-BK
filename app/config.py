@@ -16,14 +16,14 @@ class Settings(BaseSettings):
     license_signing_kid: str = "legacy"
     aws_kms_key_id: str = ""
     aws_region: str = ""
+    licenseguard_kms_master_key: str = ""
+    license_signing_kms_key_id: str = ""
     max_license_ttl_seconds: int = 31_536_000
     database_path: str = ".licenseguard.sqlite3"
     database_url: str = ""
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
     rate_limit_max_clients: int = 10000
-    rate_limit_redis_url: str = ""
-    rate_limit_redis_key_prefix: str = "licenseguard:ratelimit:"
     max_request_body_bytes: int = 1_048_576
     hsts_enabled: bool = False
     metrics_enabled: bool = False

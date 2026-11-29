@@ -9,6 +9,7 @@ from .config import settings
 
 _initialized_targets = set()
 _initialize_lock = threading.Lock()
+_kms_initialized_targets = set()
 
 
 class _ConnectionAdapter:
@@ -69,6 +70,9 @@ def _connect():
             autocommit=True,
             row_factory=dict_row,
             connect_timeout=10,
+            # Supabase's shared transaction pooler (port 6543) does not
+            # support protocol-level prepared statements.
+            prepare_threshold=None,
         )
         return _ConnectionAdapter(raw, "postgres")
 
@@ -203,6 +207,10 @@ def _initialize_sqlite(connection):
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
         (5,),
     )
+    connection.execute(
+        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, strftime('%s','now'))",
+        (6,),
+    )
 
 
 def _initialize_postgres(connection):
@@ -266,6 +274,20 @@ def _initialize_postgres(connection):
         "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspended_at BIGINT",
         "ALTER TABLE licenses ADD COLUMN IF NOT EXISTS suspension_reason TEXT",
         "CREATE INDEX IF NOT EXISTS idx_activations_license_status ON activations(license_id, revoked_at)",
+        "CREATE SCHEMA IF NOT EXISTS private",
+        """CREATE TABLE IF NOT EXISTS private.licenseguard_rate_limits (
+            bucket_key TEXT PRIMARY KEY,
+            window_started_at TIMESTAMPTZ NOT NULL,
+            request_count INTEGER NOT NULL CHECK (request_count > 0),
+            expires_at TIMESTAMPTZ NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS licenseguard_rate_limits_expiry_idx ON private.licenseguard_rate_limits(expires_at)",
+        "ALTER TABLE private.licenseguard_rate_limits ENABLE ROW LEVEL SECURITY",
+        "REVOKE ALL ON SCHEMA private FROM PUBLIC",
+        "REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM PUBLIC",
+        """INSERT INTO schema_migrations(version, applied_at)
+           VALUES (6, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT(version) DO NOTHING""",
         """INSERT INTO schema_migrations(version, applied_at)
            VALUES (5, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
@@ -279,10 +301,13 @@ def _initialize_postgres(connection):
            VALUES (2, EXTRACT(EPOCH FROM NOW())::BIGINT)
            ON CONFLICT(version) DO NOTHING""",
         """CREATE OR REPLACE FUNCTION licenseguard_enqueue_audit_delivery()
-           RETURNS trigger LANGUAGE plpgsql AS $body$
+           RETURNS trigger LANGUAGE plpgsql
+           SET search_path = ''
+           AS $body$
            BEGIN
-               INSERT INTO audit_outbox(event_id, next_attempt_at)
-               VALUES (NEW.event_id, NEW.occurred_at);
+               EXECUTE 'INSERT INTO ' || quote_ident(TG_TABLE_SCHEMA) ||
+                   '.audit_outbox(event_id, next_attempt_at) VALUES ($1, $2)'
+                   USING NEW.event_id, NEW.occurred_at;
                RETURN NEW;
            END;
            $body$""",
@@ -300,7 +325,9 @@ def _initialize_postgres(connection):
            END;
            $body$""",
         """CREATE OR REPLACE FUNCTION licenseguard_reject_audit_mutation()
-           RETURNS trigger LANGUAGE plpgsql AS $body$
+           RETURNS trigger LANGUAGE plpgsql
+           SET search_path = ''
+           AS $body$
            BEGIN
                RAISE EXCEPTION 'audit_events are append-only';
            END;
@@ -338,24 +365,255 @@ def _initialize_postgres(connection):
         connection.execute(statement)
 
 
-def initialize_database():
+def _verify_postgres_schema(connection):
+    """Verify a restricted, RLS-protected runtime schema without mutating it."""
+    row = connection.execute(
+        "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
+    ).fetchone()
+    version = int(row["version"] if isinstance(row, dict) else row[0])
+    if version < 6:
+        raise RuntimeError("database_schema_not_migrated")
+
+    role = connection.execute(
+        """SELECT rolcanlogin, rolinherit, rolsuper, rolcreatedb,
+                  rolcreaterole, rolreplication, rolbypassrls
+           FROM pg_roles WHERE rolname = current_user"""
+    ).fetchone()
+    if role is None:
+        raise RuntimeError("database_runtime_role_unavailable")
+    role_values = (
+        [role[name] for name in (
+            "rolcanlogin", "rolinherit", "rolsuper", "rolcreatedb",
+            "rolcreaterole", "rolreplication", "rolbypassrls",
+        )]
+        if isinstance(role, dict) else list(role)
+    )
+    if role_values != [True, False, False, False, False, False, False]:
+        raise RuntimeError("database_runtime_role_unsafe")
+
+    memberships = connection.execute(
+        """SELECT EXISTS (
+             SELECT 1 FROM pg_auth_members
+             WHERE member = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+           ) AS has_memberships"""
+    ).fetchone()
+    has_memberships = memberships["has_memberships"] if isinstance(memberships, dict) else memberships[0]
+    if has_memberships:
+        raise RuntimeError("database_runtime_role_has_memberships")
+
+    ddl = connection.execute(
+        """SELECT EXISTS (
+                 SELECT 1 FROM pg_namespace
+                 WHERE has_schema_privilege(current_user, nspname, 'CREATE')
+               ) OR has_database_privilege(current_user, current_database(), 'CREATE')
+               AS has_ddl_privileges"""
+    ).fetchone()
+    has_ddl = ddl["has_ddl_privileges"] if isinstance(ddl, dict) else ddl[0]
+    if has_ddl:
+        raise RuntimeError("database_runtime_role_has_ddl_privileges")
+
+    required = (
+        "licenses", "activations", "activation_challenges", "admin_totp_uses",
+        "admin_credentials", "audit_events", "audit_outbox", "schema_migrations",
+    )
+    schema_names = set()
+    for table in required:
+        found = connection.execute(
+            """SELECT n.nspname, c.relname, c.relrowsecurity,
+                      c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                        AS owned_by_runtime
+               FROM pg_class c
+               JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE c.oid = to_regclass(?)""",
+            (table,),
+        ).fetchone()
+        if found is None:
+            raise RuntimeError("database_schema_incomplete")
+        schema_name = found["nspname"] if isinstance(found, dict) else found[0]
+        rls_enabled = found["relrowsecurity"] if isinstance(found, dict) else found[2]
+        owned_by_runtime = found["owned_by_runtime"] if isinstance(found, dict) else found[3]
+        if not rls_enabled or owned_by_runtime:
+            raise RuntimeError("database_rls_or_ownership_invalid")
+        schema_names.add(schema_name)
+
+        if table == "schema_migrations":
+            required_privileges = ("SELECT",)
+            required_policies = ("SELECT",)
+        elif table == "audit_events":
+            required_privileges = ("SELECT", "INSERT")
+            required_policies = ("SELECT", "INSERT")
+        else:
+            required_privileges = ("SELECT", "INSERT", "UPDATE")
+            required_policies = ("ALL",)
+
+        for privilege in required_privileges:
+            granted = connection.execute(
+                "SELECT has_table_privilege(current_user, to_regclass(?), ?) AS granted",
+                (table, privilege),
+            ).fetchone()
+            value = granted["granted"] if isinstance(granted, dict) else granted[0]
+            if not value:
+                raise RuntimeError("database_runtime_table_privileges_incomplete")
+
+        # Readiness must detect privilege drift, not merely confirm that the
+        # minimum grants exist. In particular, DELETE on license/audit tables
+        # would bypass the intended append-only and lifecycle controls.
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+            if privilege in required_privileges:
+                continue
+            granted = connection.execute(
+                "SELECT has_table_privilege(current_user, to_regclass(?), ?) AS granted",
+                (table, privilege),
+            ).fetchone()
+            value = granted["granted"] if isinstance(granted, dict) else granted[0]
+            if value:
+                raise RuntimeError("database_runtime_table_privileges_excessive")
+
+        for command in required_policies:
+            policy = connection.execute(
+                """SELECT EXISTS (
+                     SELECT 1 FROM pg_policies
+                     WHERE schemaname = ? AND tablename = ?
+                       AND current_user::name = ANY(roles)
+                       AND cmd IN (?, 'ALL')
+                   ) AS policy_exists""",
+                (schema_name, table, command),
+            ).fetchone()
+            value = policy["policy_exists"] if isinstance(policy, dict) else policy[0]
+            if not value:
+                raise RuntimeError("database_runtime_rls_policy_missing")
+
+    path_row = connection.execute(
+        "SELECT current_schema() AS current_schema, current_schemas(false) AS schemas"
+    ).fetchone()
+    current_schema = path_row["current_schema"] if isinstance(path_row, dict) else path_row[0]
+    search_schemas = path_row["schemas"] if isinstance(path_row, dict) else path_row[1]
+    if (
+        len(schema_names) != 1
+        or current_schema not in schema_names
+        or not search_schemas
+        or any(name not in schema_names and name != "pg_catalog" for name in search_schemas)
+    ):
+        raise RuntimeError("database_runtime_search_path_unsafe")
+
+    ownership = connection.execute(
+        """SELECT EXISTS (
+             SELECT 1 FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND n.nspname::text = ANY(?)
+           ) OR EXISTS (
+             SELECT 1 FROM pg_namespace n
+             WHERE n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND n.nspname = ANY(?)
+           ) OR EXISTS (
+             SELECT 1 FROM pg_proc p
+             JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+               AND n.nspname = ANY(?)
+           ) AS owns_application_objects""",
+        (list(schema_names | {"private"}), list(schema_names | {"private"}), list(schema_names | {"private"})),
+    ).fetchone()
+    owns_objects = ownership["owns_application_objects"] if isinstance(ownership, dict) else ownership[0]
+    if owns_objects:
+        raise RuntimeError("database_runtime_role_owns_application_objects")
+
+    audit_schema = connection.execute(
+        "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass('audit_events')"
+    ).fetchone()
+    audit_schema_name = audit_schema["nspname"] if isinstance(audit_schema, dict) else audit_schema[0]
+    trigger_row = connection.execute(
+        """SELECT COUNT(*) AS trigger_count FROM pg_trigger
+           WHERE tgrelid = to_regclass('audit_events')
+             AND tgname::text = ANY(?)
+             AND NOT tgisinternal AND tgenabled IN ('O', 'A')""",
+        (["audit_events_enqueue_delivery", "audit_events_no_update", "audit_events_no_delete"],),
+    ).fetchone()
+    trigger_count = trigger_row["trigger_count"] if isinstance(trigger_row, dict) else trigger_row[0]
+    if int(trigger_count) != 3:
+        raise RuntimeError("database_audit_triggers_incomplete")
+
+    function_row = connection.execute(
+        """SELECT COUNT(*) AS function_count FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = ?
+             AND p.proname::text = ANY(?)
+             AND p.proconfig @> ARRAY['search_path=""']::text[]
+             AND NOT p.prosecdef""",
+        (audit_schema_name, ["licenseguard_enqueue_audit_delivery", "licenseguard_reject_audit_mutation"]),
+    ).fetchone()
+    function_count = function_row["function_count"] if isinstance(function_row, dict) else function_row[0]
+    if int(function_count) != 2:
+        raise RuntimeError("database_audit_functions_unsafe")
+
+    rate_table = connection.execute(
+        """SELECT c.relrowsecurity,
+                  c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                    AS owned_by_runtime
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'private' AND c.relname = 'licenseguard_rate_limits'"""
+    ).fetchone()
+    if rate_table is None:
+        raise RuntimeError("database_rate_limit_schema_missing")
+    rate_rls = rate_table["relrowsecurity"] if isinstance(rate_table, dict) else rate_table[0]
+    rate_owned = rate_table["owned_by_runtime"] if isinstance(rate_table, dict) else rate_table[1]
+    if not rate_rls or rate_owned:
+        raise RuntimeError("database_rate_limit_rls_or_ownership_invalid")
+    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+        granted = connection.execute(
+            "SELECT has_table_privilege(current_user, 'private.licenseguard_rate_limits', ?) AS granted",
+            (privilege,),
+        ).fetchone()
+        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+        if not value:
+            raise RuntimeError("database_rate_limit_privileges_incomplete")
+    for privilege in ("TRUNCATE", "REFERENCES", "TRIGGER"):
+        granted = connection.execute(
+            "SELECT has_table_privilege(current_user, 'private.licenseguard_rate_limits', ?) AS granted",
+            (privilege,),
+        ).fetchone()
+        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+        if value:
+            raise RuntimeError("database_rate_limit_privileges_excessive")
+    rate_policy = connection.execute(
+        """SELECT EXISTS (
+             SELECT 1 FROM pg_policies
+             WHERE schemaname = 'private'
+               AND tablename = 'licenseguard_rate_limits'
+               AND current_user::name = ANY(roles)
+               AND cmd = 'ALL'
+           ) AS policy_exists"""
+    ).fetchone()
+    if not (rate_policy["policy_exists"] if isinstance(rate_policy, dict) else rate_policy[0]):
+        raise RuntimeError("database_rate_limit_rls_policy_missing")
+
+
+def initialize_database(force_migrate: bool = False):
+    """Prepare local/dev schemas; production runtime only verifies owner-run migrations."""
+    if settings.environment.strip().lower() in {"production", "prod"} and _backend() != "postgres":
+        raise RuntimeError("production_requires_postgresql")
     target = _target_key()
-    if target in _initialized_targets:
+    if target in _initialized_targets and not force_migrate:
         return
     with _initialize_lock:
-        if target in _initialized_targets:
+        if target in _initialized_targets and not force_migrate:
             return
         with _connection() as connection:
             if _backend() == "postgres":
-                # Serialize first-start schema creation across application workers.
-                connection.execute("BEGIN")
-                connection.execute("SELECT pg_advisory_xact_lock(724193018)")
-                try:
-                    _initialize_postgres(connection)
-                    connection.commit()
-                except Exception:
-                    connection.rollback()
-                    raise
+                is_production = settings.environment.strip().lower() in {"production", "prod"}
+                if is_production and not force_migrate:
+                    _verify_postgres_schema(connection)
+                else:
+                    # Explicit migrations are serialized across concurrent deploy workers.
+                    connection.execute("BEGIN")
+                    connection.execute("SELECT pg_advisory_xact_lock(724193018)")
+                    try:
+                        _initialize_postgres(connection)
+                        connection.commit()
+                    except Exception:
+                        connection.rollback()
+                        raise
             else:
                 _initialize_sqlite(connection)
         _initialized_targets.add(target)
@@ -371,6 +629,58 @@ def _lock_license_row(connection, license_id: str):
             "SELECT license_id FROM licenses WHERE license_id = ? FOR UPDATE",
             (license_id,),
         ).fetchone()
+
+
+def consume_rate_limit(bucket_key: str, requests: int, window_seconds: int):
+    """Atomically consume one shared fixed-window token in Supabase PostgreSQL."""
+    if _backend() != "postgres":
+        raise RuntimeError("postgres_rate_limit_requires_postgresql")
+    if not bucket_key or len(bucket_key) > 128 or requests < 1 or window_seconds < 1:
+        raise ValueError("invalid_rate_limit_parameters")
+    initialize_database()
+    with _connection() as connection:
+        row = connection.execute(
+            """WITH stale AS (
+                   SELECT bucket_key
+                   FROM private.licenseguard_rate_limits
+                   WHERE expires_at <= NOW() AND bucket_key <> ?
+                   ORDER BY expires_at
+                   LIMIT 50
+                   FOR UPDATE SKIP LOCKED
+               ),
+               removed AS (
+                   DELETE FROM private.licenseguard_rate_limits AS limits
+                   USING stale
+                   WHERE limits.bucket_key = stale.bucket_key
+                   RETURNING 1
+               )
+               INSERT INTO private.licenseguard_rate_limits
+                   (bucket_key, window_started_at, request_count, expires_at)
+               VALUES (?, NOW(), 1, NOW() + (? * INTERVAL '1 second'))
+               ON CONFLICT (bucket_key) DO UPDATE
+               SET window_started_at = CASE
+                       WHEN private.licenseguard_rate_limits.expires_at <= NOW()
+                       THEN NOW()
+                       ELSE private.licenseguard_rate_limits.window_started_at
+                   END,
+                   request_count = CASE
+                       WHEN private.licenseguard_rate_limits.expires_at <= NOW()
+                       THEN 1
+                       ELSE private.licenseguard_rate_limits.request_count + 1
+                   END,
+                   expires_at = CASE
+                       WHEN private.licenseguard_rate_limits.expires_at <= NOW()
+                       THEN NOW() + (? * INTERVAL '1 second')
+                       ELSE private.licenseguard_rate_limits.expires_at
+                   END
+               RETURNING request_count,
+                   GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires_at - NOW()))))::INTEGER
+                   AS retry_after""",
+            (bucket_key, bucket_key, window_seconds, window_seconds),
+        ).fetchone()
+        count = int(row["request_count"] if isinstance(row, dict) else row[0])
+        retry_after = int(row["retry_after"] if isinstance(row, dict) else row[1])
+        return count <= requests, 0 if count <= requests else retry_after
 
 
 def store_license(license_id: str, product_id: str, subject: str,
@@ -910,6 +1220,172 @@ def get_activation_for_lease(license_id: str, installation_id: str):
             (license_id, installation_id),
         ).fetchone()
         return dict(row) if row else None
+
+
+
+def initialize_kms_schema(force_migrate: bool = False):
+    """Prepare KMS metadata in dev/migrations; production runtime only verifies it."""
+    initialize_database(force_migrate=force_migrate)
+    target = _target_key()
+    if target in _kms_initialized_targets and not force_migrate:
+        return
+    with _initialize_lock:
+        if target in _kms_initialized_targets and not force_migrate:
+            return
+        with _connection() as connection:
+            if _backend() == "postgres":
+                is_production = settings.environment.strip().lower() in {"production", "prod"}
+                if is_production and not force_migrate:
+                    row = connection.execute(
+                        """SELECT c.relrowsecurity,
+                                  c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                                    AS owned_by_runtime
+                           FROM pg_class c
+                           WHERE c.oid = to_regclass('private.licenseguard_kms_keys')"""
+                    ).fetchone()
+                    if row is None:
+                        raise RuntimeError("kms_schema_not_migrated")
+                    rls_enabled = row["relrowsecurity"] if isinstance(row, dict) else row[0]
+                    owned_by_runtime = row["owned_by_runtime"] if isinstance(row, dict) else row[1]
+                    if not rls_enabled or owned_by_runtime:
+                        raise RuntimeError("kms_schema_unsafe")
+                    policy = connection.execute(
+                        """SELECT EXISTS (
+                             SELECT 1 FROM pg_policies
+                             WHERE schemaname = 'private'
+                               AND tablename = 'licenseguard_kms_keys'
+                               AND current_user::name = ANY(roles)
+                               AND cmd IN ('ALL')
+                           ) AS policy_exists"""
+                    ).fetchone()
+                    policy_exists = policy["policy_exists"] if isinstance(policy, dict) else policy[0]
+                    if not policy_exists:
+                        raise RuntimeError("kms_runtime_rls_policy_missing")
+                    for privilege in ("SELECT", "INSERT", "UPDATE"):
+                        granted = connection.execute(
+                            "SELECT has_table_privilege(current_user, 'private.licenseguard_kms_keys', ?) AS granted",
+                            (privilege,),
+                        ).fetchone()
+                        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+                        if not value:
+                            raise RuntimeError("kms_runtime_privileges_incomplete")
+                    for privilege in ("DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                        granted = connection.execute(
+                            "SELECT has_table_privilege(current_user, 'private.licenseguard_kms_keys', ?) AS granted",
+                            (privilege,),
+                        ).fetchone()
+                        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+                        if value:
+                            raise RuntimeError("kms_runtime_privileges_excessive")
+                    _kms_initialized_targets.add(target)
+                    return
+                connection.execute("CREATE SCHEMA IF NOT EXISTS private")
+                connection.execute("""CREATE TABLE IF NOT EXISTS private.licenseguard_kms_keys (
+                    key_id TEXT PRIMARY KEY,
+                    key_type TEXT NOT NULL,
+                    wrapped_private_key TEXT NOT NULL,
+                    public_key TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
+                    created_at BIGINT NOT NULL,
+                    retired_at BIGINT
+                )""")
+                connection.execute("ALTER TABLE private.licenseguard_kms_keys ENABLE ROW LEVEL SECURITY")
+                # Keep the vault inaccessible to API client roles. The application
+                # connects as the database owner and receives explicit table access.
+                connection.execute("REVOKE ALL ON SCHEMA private FROM PUBLIC")
+                connection.execute("GRANT USAGE ON SCHEMA private TO CURRENT_USER")
+                connection.execute(
+                    "REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM PUBLIC"
+                )
+                connection.execute(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE "
+                    "ON TABLE private.licenseguard_kms_keys TO CURRENT_USER"
+                )
+                connection.execute(
+                    """DO $kms_acl$
+                    BEGIN
+                      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+                        REVOKE ALL ON SCHEMA private FROM anon;
+                        REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM anon;
+                      END IF;
+                      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+                        REVOKE ALL ON SCHEMA private FROM authenticated;
+                        REVOKE ALL ON TABLE private.licenseguard_kms_keys FROM authenticated;
+                      END IF;
+                    END;
+                    $kms_acl$"""
+                )
+                table = "private.licenseguard_kms_keys"
+            else:
+                connection.execute("""CREATE TABLE IF NOT EXISTS licenseguard_kms_keys (
+                    key_id TEXT PRIMARY KEY,
+                    key_type TEXT NOT NULL,
+                    wrapped_private_key TEXT NOT NULL,
+                    public_key TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('active', 'verify_only', 'disabled')),
+                    created_at INTEGER NOT NULL,
+                    retired_at INTEGER
+                )""")
+                table = "licenseguard_kms_keys"
+            connection.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_lg_kms_status ON {table}(status, key_type)"
+            )
+        _kms_initialized_targets.add(target)
+
+
+def kms_insert_key(key_id: str, key_type: str, wrapped_private_key: str,
+                   public_key: str | None, created_at: int):
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        connection.execute(
+            f"INSERT INTO {table} (key_id, key_type, wrapped_private_key, public_key, status, created_at) "
+            "VALUES (?, ?, ?, ?, 'active', ?)",
+            (key_id, key_type, wrapped_private_key, public_key, created_at),
+        )
+
+
+def kms_get_key(key_id: str):
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        row = connection.execute(
+            f"SELECT key_id, key_type, wrapped_private_key, public_key, status, created_at, retired_at "
+            f"FROM {table} WHERE key_id = ?", (key_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def kms_list_keys():
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        rows = connection.execute(
+            f"SELECT key_id, key_type, public_key, status, created_at, retired_at "
+            f"FROM {table} ORDER BY created_at DESC, key_id"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def kms_set_key_status(key_id: str, status: str, retired_at: int | None = None,
+                       expected_status: str | None = None) -> bool:
+    if status not in {"active", "verify_only", "disabled"}:
+        raise ValueError("invalid KMS key status")
+    initialize_kms_schema()
+    table = "private.licenseguard_kms_keys" if _backend() == "postgres" else "licenseguard_kms_keys"
+    with _connection() as connection:
+        if expected_status is None:
+            cursor = connection.execute(
+                f"UPDATE {table} SET status = ?, retired_at = ? WHERE key_id = ?",
+                (status, retired_at, key_id),
+            )
+        else:
+            cursor = connection.execute(
+                f"UPDATE {table} SET status = ?, retired_at = ? "
+                "WHERE key_id = ? AND status = ?",
+                (status, retired_at, key_id, expected_status),
+            )
+        return cursor.rowcount == 1
 
 
 def check_database_connection() -> None:

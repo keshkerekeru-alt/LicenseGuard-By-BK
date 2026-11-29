@@ -15,7 +15,17 @@ def _b64e(data: bytes) -> str:
 
 
 def _b64d(data: str) -> bytes:
-    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    """Decode canonical, unpadded base64url; reject ignored or alternate encodings."""
+    import re
+    if not isinstance(data, str) or not re.fullmatch(r"[A-Za-z0-9_-]*", data):
+        raise ValueError("Invalid base64url encoding")
+    if len(data) % 4 == 1:
+        raise ValueError("Invalid base64url length")
+    padded = data + "=" * (-len(data) % 4)
+    decoded = base64.b64decode(padded.encode("ascii"), altchars=b"-_", validate=True)
+    if _b64e(decoded) != data:
+        raise ValueError("Non-canonical base64url encoding")
+    return decoded
 
 
 def _canonical_json(value: Any) -> bytes:

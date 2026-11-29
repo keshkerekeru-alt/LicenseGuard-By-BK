@@ -12,11 +12,17 @@ from .crypto import (
 
 
 def _signer():
-    signer = load_signer(
-        settings.license_signing_private_key,
-        settings.aws_kms_key_id,
-        settings.aws_region,
-    )
+    if settings.license_signing_kms_key_id.strip():
+        from .kms import LicenseGuardKMS
+        signer = LicenseGuardKMS(settings.licenseguard_kms_master_key).get_signer(
+            settings.license_signing_kms_key_id.strip()
+        )
+    else:
+        signer = load_signer(
+            settings.license_signing_private_key,
+            settings.aws_kms_key_id,
+            settings.aws_region,
+        )
     active_public_key = _verification_keys().get(settings.license_signing_kid)
     if active_public_key is None:
         raise RuntimeError("Active signing key ID is missing from LICENSE_VERIFY_KEYS_JSON")

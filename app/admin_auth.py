@@ -89,6 +89,7 @@ def _configured_keys() -> dict:
                 for role in entry["roles"]
             )
             or len(set(entry["roles"])) != len(entry["roles"])
+            or ("*" in entry["roles"] and len(entry["roles"]) != 1)
             or not isinstance(entry.get("totp_secret"), str)
             or _invalid_base32_secret(entry["totp_secret"])
         ):
