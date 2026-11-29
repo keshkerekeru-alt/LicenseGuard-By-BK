@@ -20,7 +20,7 @@ This document records the intended security boundaries and residual risks of Lic
 2. **Administrator to API:** privileged requests require a scoped API key and a single-use TOTP step. Administrative endpoints must not be exposed without HTTPS.
 3. **API to database:** the database is trusted for authoritative online license state, activation-seat allocation, replay tracking, and audit persistence. Restrict database credentials and network access.
 4. **API to signing service:** signing keys remain server-side. The optional AWS KMS adapter moves private-key operations to a managed key service; IAM permissions must be limited to the required key.
-5. **API to Redis:** Redis is used for shared rate-limit state, not as the authoritative license database. Protect it with private networking and authentication.
+5. **API to PostgreSQL:** PostgreSQL stores authoritative license state and shared atomic rate-limit counters in the private `licenseguard_rate_limits` table. Use a dedicated least-privilege runtime role and TLS; never connect the application with the Supabase owner identity.
 
 ## Threats and controls
 
@@ -33,15 +33,15 @@ This document records the intended security boundaries and residual risks of Lic
 | Excess device activations | Transactional seat allocation and row locking | Database compromise can alter authoritative state |
 | Unauthorized device-key replacement | Challenge-response proof and bound public key | Malware controlling the installation can use its private key |
 | Offline license abuse after suspension | Bounded offline lease expiry | Disconnected clients cannot receive immediate revocation or suspension |
-| Request flooding | Shared Redis fixed-window rate limiting and bounded request bodies; production fails closed with HTTP 503 when Redis is missing or unavailable | Distributed attacks, proxy/client-IP attribution, and Redis availability remain operational risks; process-local fallback is development-only |
+| Request flooding | Shared PostgreSQL fixed-window rate limiting and bounded request bodies; production fails closed with HTTP 503 when PostgreSQL rate-limit storage is missing or unavailable | Distributed attacks and proxy/client-IP attribution remain operational risks; process-local fallback is development-only |
 | Audit tampering | Append-only triggers and export procedures | Database/filesystem owners can bypass application-level controls |
 | Secret leakage in logs | Sensitive values excluded from audit events and SDK exception messages | Operators must also configure reverse-proxy and infrastructure logs safely |
 
 ## Operational requirements
 
 - Enforce HTTPS for every non-loopback deployment.
-- Keep API keys, TOTP seeds, signing keys, database credentials, and Redis credentials in a secret manager.
-- Use PostgreSQL and shared Redis for multi-instance production deployments.
+- Keep API keys, TOTP seeds, signing keys, database credentials, and KMS master keys in a secret manager.
+- Use PostgreSQL-backed shared rate limiting for multi-instance production deployments.
 - Prefer AWS KMS or an equivalent managed HSM for production signing.
 - Restrict administrator roles; avoid wildcard access except for a controlled break-glass credential.
 - Back up the database, protect backup encryption keys, and test restoration.
