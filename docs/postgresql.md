@@ -26,9 +26,9 @@ Back up the database and verify that the backup can be restored before applying 
 ENVIRONMENT=production DATABASE_URL='<migration-owner-connection>' python -m app.migrate
 ```
 
-The migration command is not an API endpoint and must not be run automatically by each web instance. The current bootstrap is idempotent and records schema versions 1–5; it is an initial migration separation, not yet a fully versioned ordered migration framework. Review future schema changes separately before applying them.
+The migration command is not an API endpoint and must not be run automatically by each web instance. The current bootstrap is idempotent and records schema versions 1–6; it is an initial migration separation, not yet a fully versioned ordered migration framework. Review future schema changes separately before applying them.
 
-The migration applies the PostgreSQL schema and hardened audit-trigger definitions, and creates the private KMS vault table. It must run before provisioning the runtime role.
+The migration applies the PostgreSQL schema and hardened audit-trigger definitions, creates the private KMS vault table, and prepares the private PostgreSQL rate-limit table. It must run before provisioning the runtime role.
 
 ## Provision the application runtime role
 
