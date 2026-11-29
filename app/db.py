@@ -643,7 +643,7 @@ def consume_rate_limit(bucket_key: str, requests: int, window_seconds: int):
             """WITH stale AS (
                    SELECT bucket_key
                    FROM private.licenseguard_rate_limits
-                   WHERE expires_at <= NOW()
+                   WHERE expires_at <= NOW() AND bucket_key <> ?
                    ORDER BY expires_at
                    LIMIT 50
                    FOR UPDATE SKIP LOCKED
@@ -676,7 +676,7 @@ def consume_rate_limit(bucket_key: str, requests: int, window_seconds: int):
                RETURNING request_count,
                    GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires_at - NOW()))))::INTEGER
                    AS retry_after""",
-            (bucket_key, window_seconds, window_seconds),
+            (bucket_key, bucket_key, window_seconds, window_seconds),
         ).fetchone()
         count = int(row["request_count"] if isinstance(row, dict) else row[0])
         retry_after = int(row["retry_after"] if isinstance(row, dict) else row[1])
