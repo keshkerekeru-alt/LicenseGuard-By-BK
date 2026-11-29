@@ -6,7 +6,6 @@ import uuid
 
 from fastapi import FastAPI, Header, HTTPException, Response
 from pydantic import BaseModel
-from redis.asyncio import Redis
 
 from . import db
 from .config import settings
@@ -58,8 +57,7 @@ app.add_middleware(
     requests=settings.rate_limit_requests,
     window_seconds=settings.rate_limit_window_seconds,
     max_clients=settings.rate_limit_max_clients,
-    redis_url=settings.rate_limit_redis_url,
-    redis_key_prefix=settings.rate_limit_redis_key_prefix,
+    database_enabled=bool(settings.database_url.strip()),
     fail_closed=settings.environment.strip().lower() in {"production", "prod"},
 )
 app.add_middleware(MetricsMiddleware)
@@ -137,8 +135,6 @@ def validate_production_configuration() -> None:
     problems = []
     if not settings.database_url.strip().startswith(("postgres://", "postgresql://")):
         problems.append("DATABASE_URL must use PostgreSQL in production")
-    if not settings.rate_limit_redis_url.strip():
-        problems.append("RATE_LIMIT_REDIS_URL is required in production")
     # Exactly one signing backend must be configured. Without this check,
     # overlapping settings silently select a backend by implementation order.
     self_hosted_configured = bool(
@@ -261,16 +257,6 @@ async def readiness():
             _signer()
         except Exception as exc:
             raise HTTPException(status_code=503, detail="signing_service_unavailable") from exc
-    if settings.rate_limit_redis_url.strip():
-        redis_client = Redis.from_url(settings.rate_limit_redis_url, decode_responses=False)
-        try:
-            await redis_client.ping()
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail="redis_unavailable") from exc
-        finally:
-            await redis_client.aclose()
-    elif settings.environment.strip().lower() in {"production", "prod"}:
-        raise HTTPException(status_code=503, detail="redis_not_configured")
     return {"status": "ready"}
 
 
