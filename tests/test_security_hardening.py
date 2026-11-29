@@ -92,7 +92,6 @@ def test_security_headers_and_no_store_are_added_to_api_responses():
 def test_production_configuration_fails_closed(monkeypatch):
     monkeypatch.setattr(settings, "environment", "production")
     monkeypatch.setattr(settings, "database_url", "")
-    monkeypatch.setattr(settings, "rate_limit_redis_url", "")
     monkeypatch.setattr(settings, "aws_kms_key_id", "")
     monkeypatch.setattr(settings, "license_verify_keys_json", "")
     monkeypatch.setattr(settings, "admin_api_keys_json", "")
@@ -118,7 +117,6 @@ def _configure_valid_production_base(monkeypatch):
 
     monkeypatch.setattr(settings, "environment", "production")
     monkeypatch.setattr(settings, "database_url", "postgresql://db.example/licenseguard")
-    monkeypatch.setattr(settings, "rate_limit_redis_url", "redis://localhost:6379/0")
     monkeypatch.setattr(settings, "license_verify_keys_json", '{"active":"public-key"}')
     monkeypatch.setattr(settings, "license_signing_kid", "active")
     monkeypatch.setattr(settings, "admin_api_keys_json", '{"bootstrap":{}}')
