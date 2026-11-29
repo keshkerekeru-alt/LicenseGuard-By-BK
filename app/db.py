@@ -434,6 +434,18 @@ def _verify_postgres_schema(connection):
             if not value:
                 raise RuntimeError("database_runtime_table_privileges_incomplete")
 
+        # Readiness must detect privilege drift, not merely confirm that the
+        # minimum grants exist. In particular, DELETE on license/audit tables
+        # would bypass the intended append-only and lifecycle controls.
+        for privilege in set(("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")) - set(required_privileges):
+            granted = connection.execute(
+                "SELECT has_table_privilege(current_user, to_regclass(?), ?) AS granted",
+                (table, privilege),
+            ).fetchone()
+            value = granted["granted"] if isinstance(granted, dict) else granted[0]
+            if value:
+                raise RuntimeError("database_runtime_table_privileges_excessive")
+
         for command in required_policies:
             policy = connection.execute(
                 """SELECT EXISTS (
@@ -1140,6 +1152,14 @@ def initialize_kms_schema(force_migrate: bool = False):
                         value = granted["granted"] if isinstance(granted, dict) else granted[0]
                         if not value:
                             raise RuntimeError("kms_runtime_privileges_incomplete")
+                    for privilege in ("DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                        granted = connection.execute(
+                            "SELECT has_table_privilege(current_user, 'private.licenseguard_kms_keys', ?) AS granted",
+                            (privilege,),
+                        ).fetchone()
+                        value = granted["granted"] if isinstance(granted, dict) else granted[0]
+                        if value:
+                            raise RuntimeError("kms_runtime_privileges_excessive")
                     _kms_initialized_targets.add(target)
                     return
                 connection.execute("CREATE SCHEMA IF NOT EXISTS private")
