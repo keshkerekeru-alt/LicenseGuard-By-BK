@@ -24,7 +24,7 @@ from .schemas import (
     OfflineLeaseResponse,
 )
 from .service import issue_license, verify_license, issue_offline_lease
-from .rate_limit import InMemoryRateLimitMiddleware
+from .rate_limit import RateLimitMiddleware
 from .admin_auth import authenticate_admin, _configured_keys, ALLOWED_ADMIN_ROLES, ADMIN_KEY_ID_PATTERN
 from .service import _signer, _verification_keys
 from .metrics import MetricsMiddleware, metrics_authorized, registry
@@ -53,7 +53,7 @@ def _validate_admin_roles(roles):
     return roles
 
 app.add_middleware(
-    InMemoryRateLimitMiddleware,
+    RateLimitMiddleware,
     requests=settings.rate_limit_requests,
     window_seconds=settings.rate_limit_window_seconds,
     max_clients=settings.rate_limit_max_clients,
