@@ -148,6 +148,11 @@ def provision_runtime_role(connection, role_name: str, app_schema: str = "public
                 client_id
             )
         )
+        connection.execute(
+            sql.SQL("REVOKE ALL ON TABLE private.licenseguard_rate_limits FROM PUBLIC, {}").format(
+                client_id
+            )
+        )
 
     for table in _APP_TABLES:
         table_id = sql.Identifier(table)
