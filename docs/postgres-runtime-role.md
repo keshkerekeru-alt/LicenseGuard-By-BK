@@ -67,7 +67,7 @@ This command has not been run against the production project. The PostgreSQL CI 
 The production database startup check now refuses to proceed unless:
 
 - The database login is a dedicated `LOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOBYPASSRLS` role with no role memberships, no database/schema CREATE privilege, no ownership of application tables, schemas, sequences, or functions, and a restricted `search_path` containing only the application schema and `pg_catalog`.
-- Every required application table exists, has RLS enabled, is not owned by the runtime role, and has the exact minimum table privileges plus a policy explicitly targeting that role.
+- Every required application table exists, has RLS enabled, is not owned by the runtime role, and has the exact minimum table privileges plus a policy explicitly targeting that role. Readiness also rejects excess effective privileges such as `DELETE`, `TRUNCATE`, `REFERENCES`, or `TRIGGER`, including grants inherited from `PUBLIC`.
 - `schema_migrations` is read-only for the runtime role; `audit_events` is SELECT/INSERT only; other operational tables receive only the SELECT/INSERT/UPDATE operations used by the API.
 - The three audit triggers exist and are enabled, and both trigger functions use an empty fixed `search_path` and are not SECURITY DEFINER functions.
 - If self-hosted KMS is used, its private key table has RLS enabled, is not owned by the runtime role, and has the required runtime policy and grants.
