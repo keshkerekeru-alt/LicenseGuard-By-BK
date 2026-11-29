@@ -45,7 +45,7 @@ python scripts/provision_runtime_role.py
 3. Review the resulting grants and role attributes. The provisioner revokes excess rights, enables RLS, creates role-scoped policies, and grants only the application operations required by the current code. It does not modify Supabase `service_role`; never use that privileged role as the LicenseGuard runtime identity.
 4. Verify the exact same role contract in an isolated staging database before changing any production application connection string.
 
-The role needs `CONNECT`, `USAGE` on the application and private schemas, the minimum table privileges, and `USAGE` on the audit event identity sequence. `schema_migrations` is read-only; `audit_events` is SELECT/INSERT only; operational tables and the KMS vault receive only the SELECT/INSERT/UPDATE operations currently required. It receives no table ownership, schema CREATE, database CREATE, or role-management privileges.
+The role needs `CONNECT`, `USAGE` on the application and private schemas, the minimum table privileges, and `USAGE` on the audit event identity sequence. Production readiness also rejects excess table privileges such as `DELETE`, `TRUNCATE`, `REFERENCES`, or `TRIGGER`; a successful minimum-grant check alone is not sufficient. `schema_migrations` is read-only; `audit_events` is SELECT/INSERT only; operational tables and the KMS vault receive only the SELECT/INSERT/UPDATE operations currently required. It receives no table ownership, schema CREATE, database CREATE, or role-management privileges.
 
 See [PostgreSQL runtime-role details](postgres-runtime-role.md) for the complete privilege matrix, policy model, and production verification requirements.
 
